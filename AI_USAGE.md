@@ -1,0 +1,18 @@
+# AI Usage
+
+| date | file | what AI did | what I changed |
+| --- | --- | --- | --- |
+| 2026-11-27 | .gitignore | Added ignore rules for stems, Python caches, the virtual environment, and audio files. | Pending your review. |
+| 2026-11-27 | requirements.txt | Listed the eight requested Python dependencies. | Pending your review. |
+| 2026-11-27 | README.txt | Added team placeholders, folder descriptions, setup commands, run placeholders, and a runnable scaffold check. | Pending your review. |
+| 2026-11-27 | AI_USAGE.md | Created this table and recorded all files created during scaffolding. | Pending your review. |
+| 2026-11-27 | stems/.gitkeep | Added an empty placeholder; the stems folder remains ignored by Git. | Pending your review. |
+| 2026-11-27 | data/.gitkeep | Added an empty folder placeholder. | Pending your review. |
+| 2026-11-27 | esp32/.gitkeep | Added an empty folder placeholder. | Pending your review. |
+| 2026-11-27 | player/.gitkeep | Added an empty folder placeholder. | Pending your review. |
+| 2026-11-27 | server/.gitkeep | Added an empty folder placeholder. | Pending your review. |
+| 2026-11-27 | scripts/.gitkeep | Added an empty folder placeholder. | Pending your review. |
+| 2026-11-27 | tests/.gitkeep | Added an empty folder placeholder. | Pending your review. |
+| 2026-11-27 | scripts/check_stems.py | Added a commented metadata-only stem checker with per-song results and failure exit codes. | Pending your review. |
+| 2026-11-27 | tests/test_check_stems.py | Added unittest coverage using temporary WAV files for matching stems, missing or unreadable files, mismatched metadata, and collection errors. | Pending your review. |
+| 2026-11-27 | AI_USAGE.md | Recorded the stem checker and test additions. | Pending your review. |

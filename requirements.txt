@@ -1,0 +1,8 @@
+paho-mqtt
+numpy
+scipy
+soundfile
+sounddevice
+scikit-learn
+pandas
+flask

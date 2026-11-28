@@ -1,0 +1,5 @@
+stems/
+__pycache__/
+.venv/
+*.wav
+*.mp3
