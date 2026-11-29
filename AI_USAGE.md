@@ -22,3 +22,5 @@
 | 2026-11-28 | player/stem_player.py | Added a commented stereo stem loader and sounddevice callback player with locked gain targets, main-thread console commands, underrun counts, and clean completion. | Pending your review. |
 | 2026-11-28 | tests/test_stem_player.py | Added temporary WAV and simulated stream tests for validation, commands, gain updates, callback mixing, underruns, final padding, and stream cleanup. | Pending your review. |
 | 2026-11-28 | AI_USAGE.md | Recorded the stem player and playback test additions. | Pending your review. |
+| 2026-11-29 | PROJECT_DOCUMENTATION.md | Wrote a beginner-friendly guide covering the current files, development stages, audio math, playback threads, connections, tests, run commands, and planned adaptive components. | Pending your review. |
+| 2026-11-29 | AI_USAGE.md | Recorded the project documentation addition and this usage-log update. | Pending your review. |

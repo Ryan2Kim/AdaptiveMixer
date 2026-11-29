@@ -1,0 +1,579 @@
+# Adaptive Mixer: Project Walkthrough
+
+Updated: November 29, 2026. This guide describes the files currently in the repository and the work completed so far. Read it alongside the source code when preparing to explain the project.
+
+## Contents
+
+1. [What the project does](#1-what-the-project-does)
+2. [Work completed so far](#2-work-completed-so-far)
+3. [Every file and folder](#3-every-file-and-folder)
+4. [Audio concepts used in the code](#4-audio-concepts-used-in-the-code)
+5. [How the stem checker works](#5-how-the-stem-checker-works)
+6. [How the mixer math works](#6-how-the-mixer-math-works)
+7. [How playback and commands work](#7-how-playback-and-commands-work)
+8. [Why the files connect](#8-why-the-files-connect)
+9. [Libraries and their roles](#9-libraries-and-their-roles)
+10. [The planned adaptive system](#10-the-planned-adaptive-system)
+11. [How to run the current project](#11-how-to-run-the-current-project)
+12. [What the tests prove](#12-what-the-tests-prove)
+13. [Current limits and troubleshooting](#13-current-limits-and-troubleshooting)
+14. [An explanation you can give aloud](#14-an-explanation-you-can-give-aloud)
+
+## 1. What the project does
+
+The EE 250 final project is a context-adaptive music mixer. The intended system changes the balance of a song depending on whether someone is working out, focusing, or listening casually.
+
+A song is prepared offline using Demucs, which separates it into four **stems**: drums, bass, vocals, and other instruments. During playback, we adjust the volume of each stem independently and add the stems together.
+
+The code currently implements the local playback foundation:
+
+- Check whether separated files exist and have matching timing metadata.
+- Convert volume settings from decibels into multipliers.
+- Smooth changes so the volume does not jump abruptly.
+- Combine the four stereo stems and limit the output amplitude.
+- Play a song and accept volume commands in a Windows terminal.
+- Test these behaviors using small generated arrays, temporary WAV files, and simulated audio streams.
+
+The ESP32, MQTT communication, machine-learning server, and Flask feedback page are planned components. Their folders and dependencies exist, but their functionality has not been implemented in the inspected files. The player currently responds to typed commands rather than a model or ESP32.
+
+## 2. Work completed so far
+
+The dates below follow the development records in `AI_USAGE.md`.
+
+| Stage | Work completed | Why it matters |
+| --- | --- | --- |
+| Initial setup, November 27 | Added ignore rules, dependencies, README placeholders, AI usage records, and empty-folder placeholders. | Established the project structure before implementing features. |
+| Stem checker, November 27 | Added `scripts/check_stems.py` and its tests. | Finds missing files or timing mismatches before attempting playback. |
+| Mixer math, November 28 | Added `player/mixer.py` and pytest tests. | Keeps audio calculations separate from files, terminal input, and hardware. |
+| Stem playback, November 28 | Added `player/stem_player.py` and simulated-playback tests. | Connects the mixer math to local WAV files and an output device. |
+| Current supporting files | The repository also contains `pytest.ini` and an empty `data/LICENSES.md`. | Test discovery is configured; the license-notes file still needs content. |
+| This guide, November 29 | Documents the current implementation, its connections, and planned extensions. | Provides a study and presentation reference. |
+
+Five local song folders, `song01` through `song05`, currently exist under `stems/htdemucs/`. The repository contains a checker and player, but no script that runs Demucs itself. The exact separation command used to produce those files is not recorded in the current source files.
+
+## 3. Every file and folder
+
+### Root files
+
+| File | What it does | Connection to the project |
+| --- | --- | --- |
+| [AGENTS.md](AGENTS.md) | Records the architecture, beginner-friendly coding rules, Windows platform, audio conventions, and AI usage requirements. | Guides changes throughout the repository. It does not run during playback. |
+| [.gitignore](.gitignore) | Ignores `stems/`, `__pycache__/`, `.venv/`, `*.wav`, and `*.mp3`. | Keeps local audio, the Python environment, and compiled Python caches out of normal Git additions. |
+| [requirements.txt](requirements.txt) | Lists eight Python packages for the overall project. | Installs both libraries used now and libraries reserved for future features. |
+| [README.txt](README.txt) | Contains the project overview, team-name placeholders, setup commands, and an initial scaffold check. | Serves as the original introduction. Several run instructions still say TODO; use this guide for current commands. |
+| [pytest.ini](pytest.ini) | Sets `pythonpath = .` and `testpaths = tests`. | Lets tests import project modules and tells pytest where to discover tests. |
+| [AI_USAGE.md](AI_USAGE.md) | Records the date, affected file, AI contribution, and a space for your own changes. | Tracks assistance with the project. Entries saying "Pending your review" should be updated when you make your own changes. |
+| [PROJECT_DOCUMENTATION.md](PROJECT_DOCUMENTATION.md) | This walkthrough. | Explains the code and how its parts work together. |
+
+Ignore rules do not remove files that Git already tracks. Also, ignoring `stems/` means the placeholder inside it is ignored too. The current ignore file has no general credential rule; credentials should never be placed in tracked files.
+
+### Code, tests, and notes
+
+| File | What it does |
+| --- | --- |
+| [scripts/check_stems.py](scripts/check_stems.py) | Reads metadata for the four required WAV files in every song folder and reports problems. |
+| [player/mixer.py](player/mixer.py) | Implements dB conversion, a soft limiter, gain smoothing, and stereo mixing with NumPy. |
+| [player/stem_player.py](player/stem_player.py) | Loads a selected song, opens an audio stream, runs the mixer in its callback, and reads terminal commands. |
+| [tests/test_check_stems.py](tests/test_check_stems.py) | Uses standard-library unittest, temporary WAV files, and captured output to check metadata validation and return codes. |
+| [tests/test_mixer.py](tests/test_mixer.py) | Uses pytest and generated arrays to check the mixer math without audio hardware. |
+| [tests/test_stem_player.py](tests/test_stem_player.py) | Uses pytest, temporary WAV files, and simulated streams to check loading, commands, gain state, callback output, and cleanup. |
+| [data/LICENSES.md](data/LICENSES.md) | Currently empty. It is a place to record audio sources and license notes; it does not currently document any permissions. |
+
+### Folders and generated items
+
+| Folder | Current role |
+| --- | --- |
+| `stems/htdemucs/<song>/` | Local separated audio. Each song needs drums.wav, bass.wav, vocals.wav, and other.wav. |
+| `songs_raw/` | Local folder for source songs before separation. The current checker and player do not read it. |
+| `player/` | Playback code and reusable mixer calculations. |
+| `scripts/` | Standalone utilities, currently the stem checker. |
+| `tests/` | Automated tests. They are development tools, not part of normal playback. |
+| `data/` | Reserved for features and feedback data; currently includes the empty license-notes file. |
+| `server/` | Reserved for the model, MQTT server-side logic, and Flask UI. |
+| `esp32/` | Reserved for ESP32-S3 firmware. |
+| `.venv/` | Local Python environment containing installed libraries. Generated locally and ignored by Git. |
+| `.git/` | Git's version history and repository metadata. |
+| `__pycache__/` | Python-generated bytecode caches that may appear when modules are imported. |
+| `.pytest_cache/` | Pytest-generated development cache. It is not application code and is not explicitly ignored by the current .gitignore. |
+
+The files `stems/.gitkeep`, `data/.gitkeep`, `esp32/.gitkeep`, `player/.gitkeep`, `server/.gitkeep`, `scripts/.gitkeep`, and `tests/.gitkeep` are empty placeholders created during setup. Git tracks files rather than empty folders, so placeholders let otherwise empty folders appear in the repository. They contain no Python code and have no playback effect.
+
+## 4. Audio concepts used in the code
+
+### Samples, channels, frames, and blocks
+
+A **sample** is one numerical amplitude value for one channel at one moment. Stereo audio has left and right channels. A **frame** contains both channels at one moment.
+
+At 44,100 Hz, there are 44,100 frames per second, each containing two sample values.
+
+| Array shape | Meaning |
+| --- | --- |
+| `(frames, 2)` | One stereo stem, or the final stereo mix. |
+| `(4, frames, 2)` | Four stereo stems, always ordered drums, bass, vocals, other. |
+| `(4,)` | One dB gain setting for each stem. |
+| `(4, frames)` | One linear multiplier per stem per frame. |
+
+`float32` means each amplitude uses a 32-bit floating-point number. It supports fractional values and takes four bytes per sample.
+
+A **block** is a small group of frames processed together. The default block size is 1,024 frames. At 44.1 kHz, that represents about 23.2 milliseconds of audio. This is the block's duration, not a guarantee of total device latency.
+
+Duration is calculated as:
+
+```text
+seconds = number_of_frames / sample_rate
+```
+
+Equal frame counts and sample rates let the four arrays advance together. Matching metadata alone cannot prove that the files belong to the same song or are musically aligned.
+
+### dB settings versus linear multipliers
+
+The user-facing volume values are in decibels. Audio samples are multiplied by **linear gains**, calculated as:
+
+```text
+linear_gain = 10 ** (dB / 20)
+```
+
+| Setting | Approximate multiplier | Meaning |
+| --- | --- | --- |
+| -24 dB | 0.0631 | About 6.3% of the original amplitude. |
+| 0 dB | 1.0 | Leave the stem amplitude unchanged. |
+| +6 dB | 1.995 | Almost double the amplitude. |
+| +12 dB | 3.981 | Almost four times the amplitude. |
+
+These are amplitude ratios, not percentages of perceived loudness. In particular, 0 dB does not mean silence, and -24 dB is quiet rather than fully muted.
+
+## 5. How the stem checker works
+
+File: [scripts/check_stems.py](scripts/check_stems.py).
+
+`STEMS_ROOT` is calculated from the script's own location. It points to the project's `stems/htdemucs/` directory even when the command is launched from another working directory.
+
+`check_song(song_folder)` does the following:
+
+1. Looks for drums.wav, bass.wav, vocals.wav, and other.wav.
+2. Calls `soundfile.info()` for files that exist. This reads metadata without loading all audio samples.
+3. Collects missing-file and unreadable-file errors.
+4. Compares the readable files' sample rates and frame counts.
+5. Prints one line with the song name, sample rate, duration, and either OK or the specific problems.
+6. Returns True only when no problems were found.
+
+If some files are invalid, the displayed sample rate and duration come from the first readable stem. Detailed mismatch messages include the individual values. If nothing is readable, the summary displays N/A.
+
+`main()` sorts and checks all song subfolders. It keeps checking after a failure so one bad song does not hide problems in later songs. A missing, unreadable, or empty input directory is an error.
+
+The command exits with code 0 for success and 1 for problems. `raise SystemExit(main())` passes that result to the shell.
+
+The checker does not launch the player and the player does not import the checker. They share the same expected audio layout. The player performs its own checks because someone might skip the checker or select another folder.
+
+The player is stricter about stereo channels and empty audio. The checker currently checks file presence, readability, matching rates, and matching frame counts; it does not reject a matching set merely for being mono or empty.
+
+## 6. How the mixer math works
+
+File: [player/mixer.py](player/mixer.py).
+
+This module imports only NumPy. It does not open audio devices, read files, or handle terminal commands. Separating the math makes it usable and testable without speakers.
+
+### db_to_linear(db)
+
+Accepts one dB value or an array of values, clamps values to the supported range of -24 through +12 dB, and converts them into amplitude multipliers.
+
+Clamping means an input such as +100 dB is treated as +12 dB. This keeps the allowed gain range consistent.
+
+### smooth_gains(current, target, frames, sample_rate, tau=0.15)
+
+Both `current` and `target` contain four dB values. The function returns:
+
+- A `(4, frames)` array of **linear** multipliers for mixing.
+- Four updated **dB** values to pass back as current on the next call.
+
+There are two representations because commands and saved gain state use dB, while multiplying audio requires linear values.
+
+For each stem, the smoothing follows:
+
+```text
+t = sample_number / sample_rate
+smoothed_dB(t) = target_dB + (current_dB - target_dB) * exp(-t / tau)
+```
+
+The sample numbers start at 1. The first output sample therefore makes a small amount of progress beyond the saved current value. Saving the last smoothed dB values allows the following block to continue smoothly.
+
+`tau` is a time constant in seconds. With the default 0.15 seconds, about 63% of the dB change is complete after 0.15 seconds. This is an exponential approach, not a fixed-length ramp that must reach the target after exactly 0.15 seconds.
+
+A sudden gain jump can make a click. Spreading the change over samples reduces that abrupt transition. Empty blocks return an empty ramp without advancing the current gains. Invalid shapes or timing values raise ValueError.
+
+### mix_block(stem_blocks, gain_ramp)
+
+Multiplies every stem sample by its corresponding linear gain, then adds the four stems:
+
+```text
+mixed[frame, channel] = sum(
+    stems[stem, frame, channel] * gain_ramp[stem, frame]
+    for each of the four stems
+)
+```
+
+In NumPy, adding a final dimension to the gain array gives it shape `(4, frames, 1)`. NumPy applies that same multiplier to both stereo channels. This automatic matching of dimensions is called **broadcasting**.
+
+Summing along axis 0 removes the stem dimension and produces stereo output with shape `(frames, 2)`.
+
+At 0 dB, all multipliers are 1, so this function produces the plain sum of the four stems. It does not apply a limiter by itself.
+
+### soft_limit(x, threshold=0.8)
+
+Adding stems can produce values outside the usual playback range of -1 to +1. A limiter bounds that output.
+
+For magnitudes up to the threshold, samples are unchanged. Above it, the function uses this curve and restores the original sign:
+
+```text
+headroom = 1 - threshold
+limited_magnitude = threshold + headroom * tanh((abs(x) - threshold) / headroom)
+```
+
+The tanh function bends toward 1. Scaling it into the remaining headroom produces a smooth transition above the threshold and keeps finite output samples within +/-1.
+
+Limiting is a separate operation because mixing and controlling the final peaks serve different purposes. The player explicitly runs `soft_limit(mix_block(...))`.
+
+The final output can therefore differ from an unchanged sum even with all stems at 0 dB: values above the limiter threshold are softened. Similarly, +6 dB almost doubles a stem before mixing and limiting; it does not guarantee double the final playback amplitude.
+
+## 7. How playback and commands work
+
+File: [player/stem_player.py](player/stem_player.py).
+
+### Imports and the stem order
+
+The script imports NumPy for arrays, soundfile for WAV reading, and sounddevice for playback. Standard-library modules provide argument parsing, paths, locking, events, and console support.
+
+It imports `mix_block`, `smooth_gains`, and `soft_limit` from the mixer. When launched as a script, it imports the neighboring mixer module. When imported as `player.stem_player` in tests, it uses a relative package import.
+
+`STEM_NAMES` fixes the order to drums, bass, vocals, other. File loading, gain positions, and commands all rely on this order.
+
+### load_stems(folder)
+
+Reads the four files with `soundfile.read(dtype="float32", always_2d=True)`. Unlike the metadata checker, this function loads the actual samples because playback needs them.
+
+It verifies two channels, nonempty audio, matching frame counts, and matching sample rates. It then stacks the stems into one array of shape `(4, total_frames, 2)` and returns it with the sample rate.
+
+The project convention is 44.1 kHz. The current loader accepts any sample rate shared by all four stems and passes that rate to the output stream; it does not resample or force 44.1 kHz.
+
+All loading happens before the audio stream starts. This avoids unpredictable disk-read delays inside the callback.
+
+### GainState
+
+This small class owns the four **target** gains in dB.
+
+| Method | Purpose |
+| --- | --- |
+| `__init__()` | Starts all targets at 0 dB and creates a lock. |
+| `set_gain(stem, db)` | Validates a stem name and finite number, then clamps and updates its target. |
+| `snapshot()` | Returns a copy of the four targets while holding the lock. |
+| `reset()` | Sets all four targets back to 0 dB together. |
+
+A **thread** is an independently scheduled sequence of work. The main thread reads commands while the audio library invokes the callback on its audio thread. A short lock protects the shared target array during reads and writes.
+
+Returning a copy prevents another caller from changing the shared data accidentally. Target updates and snapshots hold the lock briefly; mixing happens after the snapshot has been obtained. This is a simple locked design, not a lock-free real-time engine.
+
+The GainState targets and the player's current smoothed gains are different: one says where the gain should go, while the other remembers how far smoothing has progressed.
+
+### StemPlayer and its state
+
+| Attribute | Meaning |
+| --- | --- |
+| `stems` | All four loaded stereo arrays. |
+| `sample_rate` | Playback frame rate. |
+| `gains` | The shared GainState instance. |
+| `position` | Index of the next song frame to render. |
+| `current` | The last smoothed dB value for each stem. |
+| `underruns` | Count of callback invocations whose status reports an output underflow. |
+| `finished` | A threading.Event used to tell the main thread that the stream has finished. |
+| `error` | A callback failure saved for the main thread to report. |
+
+### The audio callback
+
+`StemPlayer.callback(outdata, frames, time_info, status)` is called repeatedly by sounddevice when another output buffer is needed. The device library provides the writable stereo array `outdata`; the callback fills it rather than returning an audio array.
+
+Each call:
+
+1. Counts an underrun if `status.output_underflow` is true.
+2. Fills the output buffer with zeros.
+3. Calculates how many real song frames remain for this block.
+4. Takes a snapshot of the target gains.
+5. Calls smooth_gains and saves the updated current dB values.
+6. Selects the corresponding in-memory stem samples.
+7. Calls mix_block, then soft_limit, and copies the result into outdata.
+8. Advances the playback position.
+9. Raises CallbackStop if the song has reached its end.
+
+The callback never prints, reads files, or asks for input. It must provide audio promptly; delaying it can cause an underrun, heard as a dropout or glitch.
+
+The underrun counter records reported underflow events, not an exact number of lost samples or a complete measure of audio quality.
+
+### The last buffer and failures
+
+If only 200 frames remain in a 1,024-frame block, the callback mixes those 200 and leaves the other 824 frames at zero. This is **zero padding**.
+
+CallbackStop tells sounddevice to stop requesting callbacks while letting buffered output finish playing. The stream's finished callback then sets the finished event. This avoids discarding the end of the song.
+
+If mixing fails, the callback saves the error, clears the output, and raises CallbackAbort. That stops callback processing without printing from the callback. The main thread can then report the failure.
+
+The stream is opened inside a `with` block. Exiting that block stops and closes it, including when the user quits or presses Ctrl+C. Once a player has been created, the final cleanup prints its underrun count.
+
+### read_command(finished)
+
+The main thread reads keys using the Windows msvcrt console interface. It polls with a 0.02-second wait and checks whether playback has finished.
+
+Ordinary `input()` could remain blocked waiting for Enter after the song ends. Polling lets the program exit even if the user has only typed part of a command.
+
+The reader supports printable characters, Enter, and Backspace. Arrow/function-key codes are discarded rather than treated as command text. Ctrl+C stops playback; Ctrl+D or Ctrl+Z is treated as quit.
+
+This implementation requires an interactive native Windows terminal. Redirected standard input and notebook-style consoles are not supported by the command reader.
+
+### handle_command(command, gains)
+
+Splits a command into words, handles uppercase or lowercase input, updates gains, and prints feedback from the main thread.
+
+| Command | Effect |
+| --- | --- |
+| `bass 6` | Sets the bass target to +6 dB. |
+| `drums -6` | Sets the drums target to -6 dB. |
+| `vocals -12` | Sets the vocals target to -12 dB. |
+| `other 3` | Sets the other-instruments target to +3 dB. |
+| `reset` | Sets every target to 0 dB. Smoothing still applies. |
+| `status` | Prints target gains in dB, rather than the intermediate smoothed values. |
+| `quit` | Returns False so the main loop exits and closes the stream. |
+
+Invalid gains are rejected without changing the target. Out-of-range finite numbers are clamped. Blank commands do nothing; unknown commands print the supported syntax.
+
+### main(argv=None)
+
+Parses the folder, device number, device-list option, and block size. It can list devices without a song folder and then exit.
+
+For playback, it loads the stems, creates GainState and StemPlayer, and opens a stereo float32 OutputStream. The stream receives the chosen sample rate, device, block size, audio callback, and finished callback.
+
+The main thread processes commands until playback finishes or the user quits. Normal completion, quit, and Ctrl+C return 0; handled loading/device/playback errors return 1; invalid command-line arguments use argparse's error exit code 2.
+
+## 8. Why the files connect
+
+This diagram shows the implemented local path:
+
+```mermaid
+flowchart TD
+    WAV["Four local WAV stems"] --> CHECK["scripts/check_stems.py: optional metadata check"]
+    WAV --> LOAD["stem_player.py: load_stems"]
+    LOAD --> MEMORY["Four stereo float32 arrays in memory"]
+    TERMINAL["Main thread: typed commands"] --> STATE["GainState: locked target dB gains"]
+    STATE --> SMOOTH["mixer.py: smooth_gains"]
+    MEMORY --> MIX["mixer.py: mix_block"]
+    SMOOTH --> MIX
+    MIX --> LIMIT["mixer.py: soft_limit"]
+    LIMIT --> OUTPUT["OutputStream callback fills stereo output"]
+    OUTPUT --> DEVICE["Selected audio device"]
+```
+
+The checker is an optional preparation step. Its results do not flow into the player as data. Both tools independently inspect the same files.
+
+The mixer is shared calculation code. The player handles files and devices and calls those calculations. Tests import the same functions to check their behavior without needing a live song or speakers.
+
+### Following one command: bass 6
+
+1. You type bass 6 and press Enter.
+2. read_command returns that text to the main loop.
+3. handle_command asks GainState to set the bass target to +6 dB.
+4. The next audio callback receives a snapshot containing that new target.
+5. smooth_gains moves the bass current value a little closer to +6 dB for each frame.
+6. The returned linear multipliers scale the bass samples in mix_block.
+7. The bass is added to drums, vocals, and other.
+8. soft_limit controls peaks before the buffer goes to the audio device.
+9. The next callback continues from the last smoothed dB value.
+
+The WAV files on disk never change. The adjustment exists in playback memory and affects the mixed output.
+
+## 9. Libraries and their roles
+
+| Library | Current use | Role in the overall project |
+| --- | --- | --- |
+| NumPy | Used by mixer.py and stem_player.py. | Audio arrays, gain calculations, and combining stems. |
+| soundfile | Used by the checker, player, and tests. | Read WAV metadata, load samples, and write tiny temporary test files. |
+| sounddevice | Used by stem_player.py. | Connect the callback's stereo buffers to an output device. |
+| paho-mqtt | No current application imports. | Planned MQTT messaging. |
+| SciPy | No current application imports. | Available for future signal-processing work; no particular feature is implemented with it yet. |
+| scikit-learn | No current application imports. | Planned small model predicting four gains. |
+| pandas | No current application imports. | Planned tabular features and feedback data handling. |
+| Flask | No current application imports. | Planned slider-feedback web UI. |
+
+Python's standard library supplies pathlib, argparse, threading, sys, msvcrt, unittest, tempfile, wave, and test helpers.
+
+Pytest is used for development but is not currently listed in requirements.txt. It must be installed separately in a fresh environment. Demucs is also not in requirements.txt; stem separation is an external offline preparation step.
+
+## 10. The planned adaptive system
+
+The intended future control path is:
+
+```text
+ESP32-S3 button chooses workout / focus / casual
+    -> context/mode over MQTT
+    -> server combines context with four song features
+    -> scikit-learn model predicts four dB gains
+    -> mix/gains over MQTT
+    -> player updates target gains
+    -> existing smoothing, mixing, limiting, and local playback
+```
+
+Those network and model connections are not wired up yet. GainState provides a place for another thread to safely update targets, but no MQTT subscriber currently calls it.
+
+The architecture fixes the model input to seven numbers: three one-hot context columns and four song features. One-hot means that one context column is 1 while the others are 0. The output has four dB gains, corresponding to the four stems.
+
+The specific song features, training dataset, fitted model, and feedback-to-training workflow have not been defined in the current code.
+
+| Required MQTT topic | Intended role from the architecture | Current implementation |
+| --- | --- | --- |
+| `context/mode` | Context selected by the ESP32. | Not implemented. |
+| `mix/gains` | Four model-generated gain values for playback. | Not implemented. |
+| `player/status` | Player-status communication. | Not implemented; payload details remain to be specified. |
+| `feedback/adjust` | Feedback adjustments associated with the future sliders. | Not implemented; payload details remain to be specified. |
+| `device/cmd` | Device-control communication. | Not implemented; payload details remain to be specified. |
+
+Audio remains local; WAV files are never sent over MQTT. Gain messages carry numbers. The architecture also reserves context, status, feedback, and command topics, but their exact message formats are not established by the current code.
+
+The Flask slider UI is intended to collect feedback for the adaptive system. The existing terminal commands adjust live targets only; they do not store feedback or train a model.
+
+## 11. How to run the current project
+
+Use native Windows PowerShell, including VS Code's integrated PowerShell terminal. Run the commands below from the project root.
+
+### Set up a fresh environment
+
+Skip environment creation if your existing .venv is already set up.
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pip install pytest
+```
+
+Calling the environment's Python directly avoids depending on whether environment activation succeeded. The system Python and the project's Python can have different installed packages.
+
+### Prepare the expected file layout
+
+Stems must already have been separated offline:
+
+```text
+stems/
+  htdemucs/
+    song01/
+      drums.wav
+      bass.wav
+      vocals.wav
+      other.wav
+```
+
+Each other song gets another folder with the same four filenames.
+
+### Check all songs
+
+```powershell
+.\.venv\Scripts\python.exe scripts/check_stems.py
+$LASTEXITCODE
+```
+
+Example output:
+
+```text
+song01 | 44100 Hz | 239.752 s | OK
+```
+
+On November 29, the metadata checker reported OK for all five existing song folders. This validates their metadata, not sound quality or device playback.
+
+### List output devices
+
+```powershell
+.\.venv\Scripts\python.exe player/stem_player.py --list-devices
+```
+
+This lists devices and exits. Choose an available output-capable device; its numerical identifier is used by --device.
+
+### Play one song
+
+```powershell
+.\.venv\Scripts\python.exe player/stem_player.py stems/htdemucs/song01
+```
+
+To select a device and block size, replace 3 with a suitable device number:
+
+```powershell
+.\.venv\Scripts\python.exe player/stem_player.py stems/htdemucs/song01 --device 3 --blocksize 1024
+```
+
+Type commands such as bass 6, status, reset, and quit while it plays. At the song's end it stops automatically and prints the underrun count.
+
+For command-line help:
+
+```powershell
+.\.venv\Scripts\python.exe player/stem_player.py --help
+```
+
+### Run tests without starting playback
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest tests -v -p no:cacheprovider
+```
+
+The final option disables pytest's optional cache, which is useful if a local .pytest_cache folder has permission problems. Tests still need permission to create temporary fixture files in the operating system's temporary directory.
+
+Run one area at a time:
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest tests/test_mixer.py -v -p no:cacheprovider
+.\.venv\Scripts\python.exe -m pytest tests/test_stem_player.py -v -p no:cacheprovider
+.\.venv\Scripts\python.exe -m unittest discover -s tests -p test_check_stems.py -v
+```
+
+## 12. What the tests prove
+
+| Test file | Cases after parametrization | What is checked |
+| --- | --- | --- |
+| tests/test_check_stems.py | 9 | Matching metadata, missing or unreadable stems, sample-rate and frame-count mismatches, missing/empty input directories, and continuing after a bad song. |
+| tests/test_mixer.py | 17 | Gain conversion and clamping, 0 dB summing, approximately doubled amplitude at +6 dB, quiet output at -24 dB, limiter behavior, monotonic smoothing, time constants, continuity between blocks, empty blocks, and invalid inputs. |
+| tests/test_stem_player.py | 21 | WAV loading and validation, thread-based gain updates, invalid gains, commands, callback output, live smoothing, underruns, final padding, callback failure reporting, stream cleanup, device listing, and console completion. |
+
+A **fixture** supplies repeatable test data. A **mock** stands in for an external dependency, such as an output stream, so a test can observe calls without using hardware. **Parametrization** runs one test function with several inputs, explaining why the case count exceeds the number of test functions.
+
+The checker tests use unittest, which pytest can also discover. Mixer tests use deterministic generated arrays. Player tests write tiny WAV fixtures to temporary directories and simulate sounddevice callbacks and stream completion.
+
+The full 47-case suite passed during the player implementation. On November 29, test collection again confirmed 47 discoverable cases; this documentation update did not rerun all 47 cases. The checker and player's help command were run again successfully.
+
+Simulated tests confirm the expected code behavior. They do not prove that a particular physical device, driver, or machine will play without glitches. Physical audio output was not verified as part of these implementation checks.
+
+## 13. Current limits and troubleshooting
+
+| Symptom or question | Explanation and next step |
+| --- | --- |
+| ModuleNotFoundError | Use .venv's Python and install requirements there. Pytest requires its separate development install. |
+| The checker cannot find songs | It expects subfolders under stems/htdemucs/. The player accepts an explicitly supplied song folder instead. |
+| Checker says OK but playback rejects a file | The player additionally requires stereo, nonempty audio. The checker does not check those properties. |
+| Frame-count or rate mismatch | Prepare matching stems before playback. Neither tool trims files or resamples them automatically. |
+| No sound or an output-device error | List devices, select an output-capable device, and check the system output settings. Tests use simulated devices. |
+| Interactive commands require a native Windows terminal | Run in an interactive PowerShell terminal rather than with redirected input or a notebook-style console. |
+| Underruns are reported | The device reported output starvation. A larger block size can give the callback more time at the cost of slower responsiveness; actual driver behavior still matters. |
+| reset does not mute the song | Reset means 0 dB: the original stem amplitudes, with smoothing and the final limiter still active. |
+| +6 dB does not sound exactly twice as loud | It nearly doubles amplitude before mixing; perceived loudness differs, and the limiter can reduce final peaks. |
+| Changes take a little time | The default exponential smoothing intentionally approaches the target over time. |
+| Memory use is high | The player loads all four stereo stems before playback, and stacking can temporarily require additional memory. It does not stream WAV data from disk in small pieces. |
+| No context switching or feedback page exists | Those components are planned. The current interface is terminal gain control. |
+
+Additional current limits: there is no playlist, seek, pause, feedback persistence, automatic feature extraction, model training, or broker connection in the inspected application code. The local license-notes file is empty, and the README still has setup-era placeholders.
+
+## 14. An explanation you can give aloud
+
+> Our project separates each song offline into drums, bass, vocals, and other instruments. The part we have implemented checks those files, loads them into memory, and plays them while letting us adjust each stem's volume. The player handles files, terminal commands, and the sound device, while a separate NumPy module handles gain conversion, smoothing, mixing, and limiting. A small locked gain-state object lets the command thread safely share target values with the audio callback. We have tests that simulate playback without requiring speakers. The next planned connection is an ESP32 context message going through MQTT to a server model that predicts the four gains.
+
+Useful follow-up explanations:
+
+- **Why four stems?** They provide independent control over the main musical parts while keeping the model output to four gains.
+- **Why matching sample rates and lengths?** The same frame index must represent the same playback time in each stem.
+- **Why smoothing?** Sudden amplitude changes can click, so the gain moves gradually toward its target.
+- **Why a limiter?** Adding stems and boosting gains can create peaks beyond the playback range.
+- **Why a lock?** Commands and callback processing run on different threads and share gain targets.
+- **Why load everything first?** The callback must provide the next buffer promptly, and file access can be unpredictable.
+- **Why keep the math separate?** It can be explained and tested without files or audio hardware.
+- **Why local audio and MQTT control?** The planned architecture keeps large audio data on the playback computer while exchanging small control values.
+
