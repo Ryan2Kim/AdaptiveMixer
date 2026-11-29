@@ -16,3 +16,6 @@
 | 2026-11-27 | scripts/check_stems.py | Added a commented metadata-only stem checker with per-song results and failure exit codes. | Pending your review. |
 | 2026-11-27 | tests/test_check_stems.py | Added unittest coverage using temporary WAV files for matching stems, missing or unreadable files, mismatched metadata, and collection errors. | Pending your review. |
 | 2026-11-27 | AI_USAGE.md | Recorded the stem checker and test additions. | Pending your review. |
+| 2026-11-28 | player/mixer.py | Added commented NumPy helpers for clamped dB conversion, soft limiting, exponential dB smoothing with linear ramps, and stereo stem mixing. | Pending your review. |
+| 2026-11-28 | tests/test_mixer.py | Added pytest checks for gain levels, limiter bounds, monotonic ramps, timing, block continuity, and invalid inputs. | Pending your review. |
+| 2026-11-28 | AI_USAGE.md | Recorded the mixer and pytest test additions. | Pending your review. |

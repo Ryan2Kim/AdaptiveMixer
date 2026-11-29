@@ -17,3 +17,8 @@ small scikit-learn model, and a Flask UI collects slider feedback.
 - Add or update a test or a runnable demo for what you build.
 - Never commit stems, audio, or credentials.
 - Note every AI-assisted file in AI_USAGE.md.
+- Platform: native Windows 11 with PowerShell and VS Code. No WSL. Use pathlib
+  for paths and avoid Linux-only commands.
+- Audio: sounddevice + soundfile + numpy. Stems are float32, shape (frames, 2),
+  44.1 kHz. The audio callback must be fast: no printing, no file I/O.
+- Gains are in dB at the API boundary; convert with 10 ** (dB / 20).
