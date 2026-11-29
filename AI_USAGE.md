@@ -19,3 +19,6 @@
 | 2026-11-28 | player/mixer.py | Added commented NumPy helpers for clamped dB conversion, soft limiting, exponential dB smoothing with linear ramps, and stereo stem mixing. | Pending your review. |
 | 2026-11-28 | tests/test_mixer.py | Added pytest checks for gain levels, limiter bounds, monotonic ramps, timing, block continuity, and invalid inputs. | Pending your review. |
 | 2026-11-28 | AI_USAGE.md | Recorded the mixer and pytest test additions. | Pending your review. |
+| 2026-11-28 | player/stem_player.py | Added a commented stereo stem loader and sounddevice callback player with locked gain targets, main-thread console commands, underrun counts, and clean completion. | Pending your review. |
+| 2026-11-28 | tests/test_stem_player.py | Added temporary WAV and simulated stream tests for validation, commands, gain updates, callback mixing, underruns, final padding, and stream cleanup. | Pending your review. |
+| 2026-11-28 | AI_USAGE.md | Recorded the stem player and playback test additions. | Pending your review. |

@@ -1,0 +1,223 @@
+"""Play four local stems: python player/stem_player.py <stem_folder>."""
+
+import argparse
+from pathlib import Path
+import sys
+import threading
+
+import numpy as np
+import sounddevice as sd
+import soundfile as sf
+
+# Support both the requested script command and imports from tests.
+if __package__:
+    from .mixer import mix_block, smooth_gains, soft_limit
+else:
+    from mixer import mix_block, smooth_gains, soft_limit
+
+STEM_NAMES = ("drums", "bass", "vocals", "other")
+
+
+class GainState:
+    """Protect four target dB gains so another thread can safely change them."""
+
+    def __init__(self):
+        """Start all stems at 0 dB and create a lock for short updates."""
+        self._target = np.zeros(4, dtype=np.float32)
+        self._lock = threading.Lock()
+
+    def snapshot(self):
+        """Return a separate copy so callers cannot change shared gains by mistake."""
+        with self._lock:
+            return self._target.copy()
+
+    def set_gain(self, stem, db):
+        """Set one named stem in dB, clamping it to the mixer's supported range."""
+        if stem not in STEM_NAMES:
+            raise ValueError("stem must be drums, bass, vocals, or other")
+        db = float(db)
+        if not np.isfinite(db):
+            raise ValueError("gain must be a finite number")
+        index = STEM_NAMES.index(stem)
+        with self._lock:
+            self._target[index] = np.clip(db, -24.0, 12.0)
+
+    def reset(self):
+        """Restore all four target gains to 0 dB in a single locked update."""
+        with self._lock:
+            self._target.fill(0)
+
+
+def load_stems(folder):
+    """Load matching, nonempty stereo WAV files as float32 before playback starts."""
+    blocks = []
+    sample_rate = None
+    for stem in STEM_NAMES:
+        path = Path(folder) / f"{stem}.wav"
+        audio, rate = sf.read(str(path), dtype="float32", always_2d=True)
+        if audio.shape[1] != 2:
+            raise ValueError(f"{path.name}: expected stereo audio (2 channels)")
+        if audio.shape[0] == 0:
+            raise ValueError(f"{path.name}: audio is empty")
+        if blocks and rate != sample_rate:
+            raise ValueError(f"{path.name}: sample rate {rate} differs from {sample_rate}")
+        if blocks and audio.shape[0] != blocks[0].shape[0]:
+            raise ValueError(f"{path.name}: frame count differs from drums.wav")
+        blocks.append(audio)
+        sample_rate = rate
+    return np.stack(blocks), sample_rate
+
+
+class StemPlayer:
+    """Keep playback progress and callback state separate from terminal commands."""
+
+    def __init__(self, stems, sample_rate, gains):
+        """Keep the loaded audio in memory and start smoothing from 0 dB."""
+        self.stems = stems
+        self.sample_rate = sample_rate
+        self.gains = gains
+        self.position = 0
+        self.current = np.zeros(4, dtype=np.float32)
+        self.underruns = 0
+        self.finished = threading.Event()
+        self.error = None
+
+    def callback(self, outdata, frames, time_info, status):
+        """Fill one output buffer without printing, reading files, or using input."""
+        if status.output_underflow:
+            self.underruns += 1
+        outdata.fill(0)
+
+        # Mix only real song samples; the final buffer's unused part stays silent.
+        try:
+            count = min(frames, self.stems.shape[1] - self.position)
+            if count > 0:
+                ramp, self.current = smooth_gains(
+                    self.current, self.gains.snapshot(), count, self.sample_rate
+                )
+                block = self.stems[:, self.position:self.position + count, :]
+                outdata[:count] = soft_limit(mix_block(block, ramp))
+                self.position += count
+        except Exception as error:
+            # Hand errors to the main thread instead of printing from the callback.
+            self.error = error
+            outdata.fill(0)
+            raise sd.CallbackAbort from error
+
+        # CallbackStop lets the last buffer play fully before finished is signaled.
+        if self.position >= self.stems.shape[1]:
+            raise sd.CallbackStop
+
+
+def handle_command(command, gains):
+    """Apply one typed command; return False when the user asks to quit."""
+    words = command.lower().split()
+    if not words:
+        return True
+    if words == ["quit"]:
+        return False
+    if words == ["reset"]:
+        gains.reset()
+        print("All target gains reset to 0 dB.")
+    elif words == ["status"]:
+        print(", ".join(
+            f"{name}: {db:+.1f} dB" for name, db in zip(STEM_NAMES, gains.snapshot())
+        ))
+    elif len(words) == 2 and words[0] in STEM_NAMES:
+        try:
+            gains.set_gain(words[0], float(words[1]))
+        except ValueError as error:
+            print(f"Invalid gain: {error}")
+        else:
+            index = STEM_NAMES.index(words[0])
+            print(f"{words[0]} target: {gains.snapshot()[index]:+.1f} dB")
+    else:
+        print("Commands: drums DB, bass DB, vocals DB, other DB, reset, status, quit")
+    return True
+
+
+def read_command(finished):
+    """Poll the Windows console so song completion can interrupt a partial command."""
+    # input() could block forever after playback ends, so read one key at a time.
+    if sys.platform != "win32" or not sys.stdin.isatty():
+        raise ValueError("Interactive commands require a native Windows terminal")
+    import msvcrt
+
+    characters = []
+    print("> ", end="", flush=True)
+    while not finished.wait(0.02):
+        if not msvcrt.kbhit():
+            continue
+        key = msvcrt.getwch()
+        if key in ("\x00", "\xe0"):
+            msvcrt.getwch()  # Discard the second code of an arrow or function key.
+        elif key == "\x03":
+            raise KeyboardInterrupt
+        elif key in ("\x04", "\x1a"):
+            print()
+            return "quit"
+        elif key in ("\r", "\n"):
+            print()
+            return "".join(characters)
+        elif key == "\b":
+            if characters:
+                characters.pop()
+                print("\b \b", end="", flush=True)
+        elif key.isprintable():
+            characters.append(key)
+            print(key, end="", flush=True)
+    return None
+
+
+def main(argv=None):
+    """Parse options, play audio, and handle commands entirely in the main thread."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("stem_folder", type=Path, nargs="?")
+    parser.add_argument("--list-devices", action="store_true", help="list devices and exit")
+    parser.add_argument("--device", type=int, help="output device number")
+    parser.add_argument("--blocksize", type=int, default=1024)
+    args = parser.parse_args(argv)
+    if not args.list_devices and args.stem_folder is None:
+        parser.error("stem_folder is required unless --list-devices is used")
+    if args.blocksize <= 0:
+        parser.error("--blocksize must be positive")
+
+    player = None
+    try:
+        if args.list_devices:
+            print(sd.query_devices())
+            return 0
+        stems, sample_rate = load_stems(args.stem_folder)
+        gains = GainState()
+        player = StemPlayer(stems, sample_rate, gains)
+        print(f"Loaded {stems.shape[1] / sample_rate:.2f} seconds at {sample_rate} Hz.")
+        print("Commands: drums DB, bass DB, vocals DB, other DB, reset, status, quit")
+
+        # Leaving this block stops and closes the stream, including on Ctrl+C.
+        with sd.OutputStream(
+            samplerate=sample_rate, channels=2, dtype="float32",
+            device=args.device, blocksize=args.blocksize,
+            callback=player.callback, finished_callback=player.finished.set,
+        ):
+            while not player.finished.is_set():
+                command = read_command(player.finished)
+                if command is None or not handle_command(command, gains):
+                    break
+            if player.error is not None:
+                raise RuntimeError(f"Playback callback failed: {player.error}")
+        if player.finished.is_set() and player.position >= stems.shape[1]:
+            print("\nSong finished.")
+        return 0
+    except KeyboardInterrupt:
+        print("\nStopped.")
+        return 0
+    except (OSError, RuntimeError, ValueError, sd.PortAudioError) as error:
+        print(f"Error: {error}", file=sys.stderr)
+        return 1
+    finally:
+        if player is not None:
+            print(f"Underruns: {player.underruns}")
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
