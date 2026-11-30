@@ -24,3 +24,11 @@
 | 2026-11-28 | AI_USAGE.md | Recorded the stem player and playback test additions. | Pending your review. |
 | 2026-11-29 | PROJECT_DOCUMENTATION.md | Wrote a beginner-friendly guide covering the current files, development stages, audio math, playback threads, connections, tests, run commands, and planned adaptive components. | Pending your review. |
 | 2026-11-29 | AI_USAGE.md | Recorded the project documentation addition and this usage-log update. | Pending your review. |
+| 2026-11-29 | server/presets.py | Added the confirmed context presets and pure-Python gain validation with clamping and rejection of malformed values. | Pending your review. |
+| 2026-11-29 | server/bridge.py | Added Paho callback API v2 context-to-gain publishing, device commands, input rejection, logging, and automatic reconnect. | Pending your review. |
+| 2026-11-29 | tests/test_presets.py | Added 29 pytest cases for preset values, unknown modes, clamping, copies, required fields, and invalid input. | Pending your review. |
+| 2026-11-29 | tests/test_bridge.py | Added 22 tests using fake MQTT clients for payload handling, callbacks, reconnect configuration, logging, and shutdown. | Pending your review. |
+| 2026-11-29 | requirements.txt | Restricted paho-mqtt to versions >=2,<3 to match the requested callback API. | Pending your review. |
+| 2026-11-29 | AGENTS.md | Added the user-confirmed starting preset table and the ongoing documentation-update rule while preserving the pre-existing MQTT contract. | Pending your review. |
+| 2026-11-29 | PROJECT_DOCUMENTATION.md | Updated existing status sections and added preset validation, MQTT function explanations, reconnect behavior, contract details, tests, and broker demo instructions. | Pending your review. |
+| 2026-11-29 | AI_USAGE.md | Recorded all files assisted during the preset and bridge work. | Pending your review. |

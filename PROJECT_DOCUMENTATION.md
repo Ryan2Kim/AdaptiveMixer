@@ -13,7 +13,7 @@ Updated: November 29, 2026. This guide describes the files currently in the repo
 7. [How playback and commands work](#7-how-playback-and-commands-work)
 8. [Why the files connect](#8-why-the-files-connect)
 9. [Libraries and their roles](#9-libraries-and-their-roles)
-10. [The planned adaptive system](#10-the-planned-adaptive-system)
+10. [MQTT bridge and the planned adaptive system](#10-mqtt-bridge-and-the-planned-adaptive-system)
 11. [How to run the current project](#11-how-to-run-the-current-project)
 12. [What the tests prove](#12-what-the-tests-prove)
 13. [Current limits and troubleshooting](#13-current-limits-and-troubleshooting)
@@ -32,9 +32,10 @@ The code currently implements the local playback foundation:
 - Smooth changes so the volume does not jump abruptly.
 - Combine the four stereo stems and limit the output amplitude.
 - Play a song and accept volume commands in a Windows terminal.
-- Test these behaviors using small generated arrays, temporary WAV files, and simulated audio streams.
+- Translate MQTT context messages into validated starting presets and device commands.
+- Test these behaviors using small generated arrays, temporary WAV files, simulated audio streams, and fake MQTT clients.
 
-The ESP32, MQTT communication, machine-learning server, and Flask feedback page are planned components. Their folders and dependencies exist, but their functionality has not been implemented in the inspected files. The player currently responds to typed commands rather than a model or ESP32.
+The server now includes a preset-based MQTT bridge: it receives a context name and publishes four dB gains plus a device command. The local player still responds only to typed commands; it does not yet subscribe to MQTT. ESP32 firmware, the machine-learning model, and the Flask feedback page remain planned.
 
 ## 2. Work completed so far
 
@@ -46,6 +47,7 @@ The dates below follow the development records in `AI_USAGE.md`.
 | Stem checker, November 27 | Added `scripts/check_stems.py` and its tests. | Finds missing files or timing mismatches before attempting playback. |
 | Mixer math, November 28 | Added `player/mixer.py` and pytest tests. | Keeps audio calculations separate from files, terminal input, and hardware. |
 | Stem playback, November 28 | Added `player/stem_player.py` and simulated-playback tests. | Connects the mixer math to local WAV files and an output device. |
+| MQTT presets and bridge, November 29 | Added server/presets.py, server/bridge.py, and their tests. Recorded the confirmed preset table in AGENTS.md and required Paho 2.x. | Adds the first context-to-gains network component while keeping playback integration explicit as future work. |
 | Current supporting files | The repository also contains `pytest.ini` and an empty `data/LICENSES.md`. | Test discovery is configured; the license-notes file still needs content. |
 | This guide, November 29 | Documents the current implementation, its connections, and planned extensions. | Provides a study and presentation reference. |
 
@@ -77,6 +79,10 @@ Ignore rules do not remove files that Git already tracks. Also, ignoring `stems/
 | [tests/test_check_stems.py](tests/test_check_stems.py) | Uses standard-library unittest, temporary WAV files, and captured output to check metadata validation and return codes. |
 | [tests/test_mixer.py](tests/test_mixer.py) | Uses pytest and generated arrays to check the mixer math without audio hardware. |
 | [tests/test_stem_player.py](tests/test_stem_player.py) | Uses pytest, temporary WAV files, and simulated streams to check loading, commands, gain state, callback output, and cleanup. |
+| [server/presets.py](server/presets.py) | Stores the three starting context presets and validates four-field dB gain dictionaries using only Python's standard library. |
+| [server/bridge.py](server/bridge.py) | Connects to MQTT, subscribes to context/mode, and publishes preset gains and device commands. |
+| [tests/test_presets.py](tests/test_presets.py) | Checks known and unknown modes, independent copies, required gain fields, numeric validation, and clamping. |
+| [tests/test_bridge.py](tests/test_bridge.py) | Uses a fake Paho client to check messages, v2 callbacks, subscription restoration, reconnect settings, logging, and shutdown. |
 | [data/LICENSES.md](data/LICENSES.md) | Currently empty. It is a place to record audio sources and license notes; it does not currently document any permissions. |
 
 ### Folders and generated items
@@ -89,7 +95,7 @@ Ignore rules do not remove files that Git already tracks. Also, ignoring `stems/
 | `scripts/` | Standalone utilities, currently the stem checker. |
 | `tests/` | Automated tests. They are development tools, not part of normal playback. |
 | `data/` | Reserved for features and feedback data; currently includes the empty license-notes file. |
-| `server/` | Reserved for the model, MQTT server-side logic, and Flask UI. |
+| `server/` | Contains the preset helpers and MQTT bridge; model and Flask features remain planned. |
 | `esp32/` | Reserved for ESP32-S3 firmware. |
 | `.venv/` | Local Python environment containing installed libraries. Generated locally and ignored by Git. |
 | `.git/` | Git's version history and repository metadata. |
@@ -369,7 +375,7 @@ flowchart TD
     OUTPUT --> DEVICE["Selected audio device"]
 ```
 
-The checker is an optional preparation step. Its results do not flow into the player as data. Both tools independently inspect the same files.
+The checker is an optional preparation step. Its results do not flow into the player as data. Both tools independently inspect the same files. The separate MQTT bridge is explained in section 10; its published gains are not yet consumed by this playback path.
 
 The mixer is shared calculation code. The player handles files and devices and calls those calculations. Tests import the same functions to check their behavior without needing a live song or speakers.
 
@@ -394,7 +400,7 @@ The WAV files on disk never change. The adjustment exists in playback memory and
 | NumPy | Used by mixer.py and stem_player.py. | Audio arrays, gain calculations, and combining stems. |
 | soundfile | Used by the checker, player, and tests. | Read WAV metadata, load samples, and write tiny temporary test files. |
 | sounddevice | Used by stem_player.py. | Connect the callback's stereo buffers to an output device. |
-| paho-mqtt | No current application imports. | Planned MQTT messaging. |
+| paho-mqtt | Used by server/bridge.py; requirements.txt specifies >=2,<3. | MQTT client, callback API v2, subscriptions, publishing, and reconnects. |
 | SciPy | No current application imports. | Available for future signal-processing work; no particular feature is implemented with it yet. |
 | scikit-learn | No current application imports. | Planned small model predicting four gains. |
 | pandas | No current application imports. | Planned tabular features and feedback data handling. |
@@ -404,37 +410,126 @@ Python's standard library supplies pathlib, argparse, threading, sys, msvcrt, un
 
 Pytest is used for development but is not currently listed in requirements.txt. It must be installed separately in a fresh environment. Demucs is also not in requirements.txt; stem separation is an external offline preparation step.
 
-## 10. The planned adaptive system
+## 10. MQTT bridge and the planned adaptive system
 
-The intended future control path is:
+### What is connected now
+
+The implemented server path is:
 
 ```text
-ESP32-S3 button chooses workout / focus / casual
+plain-text context/mode message
+    -> server/bridge.py decodes and checks the mode
+    -> server/presets.py returns a preset
+    -> validate_gains checks and clamps all four values
+    -> bridge publishes JSON to mix/gains
+    -> bridge publishes mode:<mode> to device/cmd
+```
+
+This path does not load or send audio. It currently ends at the two output topics. The terminal player has no MQTT subscriber yet, and ESP32 firmware is not implemented.
+
+The bridge is a temporary preset-based source of gains for the eventual adaptive system. It does not train or call a model and does not use song features.
+
+### Starting presets: server/presets.py
+
+The starting values were supplied on November 29 and are recorded in AGENTS.md:
+
+| Mode | drums_db | bass_db | vocals_db | other_db |
+| --- | --- | --- | --- | --- |
+| casual | 0 | 0 | 0 | 0 |
+| workout | 3 | 6 | 0 | -2 |
+| focus | -2 | -2 | -6 | 0 |
+
+Casual preserves the original stem balance before the player's limiter. Workout emphasizes drums and bass, while focus reduces drums, bass, and vocals. These are adjustable starting choices, not model predictions or measured optimal settings.
+
+GAIN_KEYS names the four message fields. PRESET_GAINS stores a dictionary for each context. The module uses only Python's standard library, keeping preset selection testable without Paho, NumPy, or a broker.
+
+The source table and the table in AGENTS.md must be kept consistent when values change. The running code does not parse AGENTS.md.
+
+**gains_for_mode(mode)** returns a separate copy of the selected dictionary, or None for an unknown mode or unexpected input type. Copies keep a caller from accidentally modifying future preset results. Mode names are lowercase and case-sensitive.
+
+**validate_gains(payload_dict)** returns a fresh dictionary of four clamped gains, or None when the input is invalid:
+
+- The input must be a dictionary containing all four required fields.
+- Each value must be an int or float. Numeric strings such as "6" are rejected.
+- Booleans are rejected explicitly because Python normally treats bool as a kind of int.
+- NaN and positive/negative infinity are rejected.
+- Finite numbers are clamped to [-24, +12] dB.
+- Extra fields are omitted, and the original dictionary is not changed.
+
+For example, a bass value of 50 becomes 12. A missing vocals_db field or a bass value of "loud" rejects the whole payload. Validation does not invent defaults for incomplete messages.
+
+### Message contract and topic roles
+
+AGENTS.md is the project contract. The bridge implements the three topics marked below:
+
+| Required MQTT topic | Payload and purpose | Current implementation |
+| --- | --- | --- |
+| context/mode | Plain text casual, workout, or focus; publishers use QoS 1 and retain the current mode. | Bridge subscribes at QoS 1 after each successful connection. |
+| mix/gains | JSON with drums_db, bass_db, vocals_db, and other_db. | Bridge publishes validated preset gains at QoS 1, not retained. Player subscription remains planned. |
+| device/cmd | Plain text such as mode:workout. | Bridge publishes at QoS 1, not retained. ESP32 consumption remains planned. |
+| player/status | JSON such as {"song":"song01","playing":true,"underruns":0}. | Contract defined; player does not publish it yet. |
+| feedback/adjust | Reserved for feedback adjustments. | Not implemented; detailed payload format remains to be defined. |
+
+A **broker** routes messages by topic. The project uses Mosquitto on the laptop, port 1883. A **subscriber** asks for a topic; a **publisher** sends data to it.
+
+QoS 1 requests at-least-once delivery, so duplicate messages are possible. Reapplying the same preset has the same target result. The context publisher's retained flag lets a newly connected bridge receive the broker's last stored context without waiting for another button press.
+
+The bridge deliberately leaves outgoing retain=False. It receives the retained context after reconnecting and can publish fresh outputs. It does not enforce the retained flag on incoming messages, so ordinary test publications also work.
+
+Gain messages carry numbers; audio remains local. Context and device messages follow their separate plain-text contracts. The device command indicates the selected mode, not proof that the player has applied it.
+
+### Callback functions: server/bridge.py
+
+**on_connect(client, userdata, connect_flags, reason_code, properties)** logs success or rejection and requests the context/mode subscription on success. Subscribing here restores the subscription after each reconnect. It also logs a failed subscription request.
+
+**on_connect_fail(client, userdata)** logs failed connection attempts. Paho's retry loop, rather than this callback, schedules another attempt.
+
+**on_disconnect(client, userdata, disconnect_flags, reason_code, properties)** logs a normal disconnect or an error. This five-argument signature is the Paho callback API v2 form.
+
+**on_message(client, userdata, message)** handles received context messages:
+
+1. Ignore and log an unexpected topic.
+2. Decode the bytes as UTF-8 and trim surrounding whitespace.
+3. Ignore and log invalid UTF-8, empty text, unknown modes, or an incorrect format.
+4. Look up a preset and validate its four numeric gains.
+5. Queue a JSON gain message and the plain-text mode command.
+6. Log successful queuing or any publish-request error codes.
+
+The input is plain text: workout is valid, while {"mode":"workout"} is not. Uppercase WORKOUT is also unknown. Surrounding spaces or a trailing newline are accepted.
+
+The callback never waits for a publish acknowledgment. Waiting in the same network thread could prevent the loop from processing that acknowledgment. A "Queued" log means Paho accepted the request, not that a device applied it. The two publishes are separate requests, not an atomic transaction.
+
+### Client setup, reconnects, and shutdown
+
+**create_client()** constructs a Paho client with CallbackAPIVersion.VERSION2 and reconnect_on_failure=True, attaches the callbacks, and enables Paho logging. requirements.txt restricts paho-mqtt to >=2,<3 so the expected API is available.
+
+Reconnect delays start at 1 second, double between failed attempts, and are capped at 30 seconds. A successful broker connection resets the delay.
+
+**main(argv=None)** accepts --broker, defaulting to localhost. It uses connect_async on port 1883 with a 60-second keepalive, then loop_forever(retry_first_connection=True). This retries even if the broker is unavailable at initial startup. Keepalive lets the connection exchange liveness traffic while no context changes occur.
+
+Paho's network loop services these callbacks in the bridge process. It is separate from the audio player's callback and does not need to run inside the player.
+
+Ctrl+C stops the bridge, and the finally block calls disconnect. Normal shutdown returns 0; handled configuration/network errors return 1. Connection attempts, connection changes, ignored input, and publish requests are logged.
+
+### The remaining adaptive path
+
+The eventual path is:
+
+```text
+ESP32-S3 chooses workout / focus / casual
     -> context/mode over MQTT
     -> server combines context with four song features
     -> scikit-learn model predicts four dB gains
     -> mix/gains over MQTT
-    -> player updates target gains
+    -> player's future subscriber updates GainState
     -> existing smoothing, mixing, limiting, and local playback
 ```
 
-Those network and model connections are not wired up yet. GainState provides a place for another thread to safely update targets, but no MQTT subscriber currently calls it.
+The model input remains seven numbers: three one-hot context columns and four song features. One-hot means one context column is 1 and the others are 0. The output remains four dB gains.
 
-The architecture fixes the model input to seven numbers: three one-hot context columns and four song features. One-hot means that one context column is 1 while the others are 0. The output has four dB gains, corresponding to the four stems.
+The specific features, training data, fitted model, and feedback-to-training workflow are not implemented. Fixed presets currently fill the gain-selection role without changing that future model contract.
 
-The specific song features, training dataset, fitted model, and feedback-to-training workflow have not been defined in the current code.
-
-| Required MQTT topic | Intended role from the architecture | Current implementation |
-| --- | --- | --- |
-| `context/mode` | Context selected by the ESP32. | Not implemented. |
-| `mix/gains` | Four model-generated gain values for playback. | Not implemented. |
-| `player/status` | Player-status communication. | Not implemented; payload details remain to be specified. |
-| `feedback/adjust` | Feedback adjustments associated with the future sliders. | Not implemented; payload details remain to be specified. |
-| `device/cmd` | Device-control communication. | Not implemented; payload details remain to be specified. |
-
-Audio remains local; WAV files are never sent over MQTT. Gain messages carry numbers. The architecture also reserves context, status, feedback, and command topics, but their exact message formats are not established by the current code.
-
-The Flask slider UI is intended to collect feedback for the adaptive system. The existing terminal commands adjust live targets only; they do not store feedback or train a model.
+The Flask slider UI is intended to collect feedback. Existing terminal commands adjust live targets only; they do not persist feedback or train a model.
 
 ## 11. How to run the current project
 
@@ -511,6 +606,46 @@ For command-line help:
 .\.venv\Scripts\python.exe player/stem_player.py --help
 ```
 
+### Run and inspect the MQTT bridge
+
+The examples below assume Mosquitto and its command-line tools are already installed and available in PowerShell. They do not install a broker.
+
+If Mosquitto is not already running as a service, start it in its own terminal:
+
+```powershell
+mosquitto -v
+```
+
+In another terminal, watch both output topics:
+
+```powershell
+mosquitto_sub -h localhost -q 1 -v -t mix/gains -t device/cmd
+```
+
+Start the bridge from the project root in another terminal:
+
+```powershell
+.\.venv\Scripts\python.exe server/bridge.py --broker localhost
+```
+
+Omitting --broker also selects localhost. Then publish a retained context from another terminal:
+
+```powershell
+mosquitto_pub -h localhost -q 1 -r -t context/mode -m workout
+```
+
+The subscriber should show JSON gains numerically equal to drums_db=3, bass_db=6, vocals_db=0, other_db=-2 on mix/gains, followed by mode:workout on device/cmd. The validator converts numbers to floats, so the JSON may show 3.0 rather than 3.
+
+To check rejection, send an unknown mode without replacing the stored retained context:
+
+```powershell
+mosquitto_pub -h localhost -q 1 -t context/mode -m sleep
+```
+
+The bridge should log that it ignored the message and publish no new outputs. These are runnable integration-demo instructions; automated tests use a fake client instead of a real broker.
+
+Because workout was retained, restarting the bridge can cause that mode to be received and republished. Starting the bridge and player together will still leave audio controlled by terminal commands until the player's MQTT subscriber is added.
+
 ### Run tests without starting playback
 
 ```powershell
@@ -534,12 +669,14 @@ Run one area at a time:
 | tests/test_check_stems.py | 9 | Matching metadata, missing or unreadable stems, sample-rate and frame-count mismatches, missing/empty input directories, and continuing after a bad song. |
 | tests/test_mixer.py | 17 | Gain conversion and clamping, 0 dB summing, approximately doubled amplitude at +6 dB, quiet output at -24 dB, limiter behavior, monotonic smoothing, time constants, continuity between blocks, empty blocks, and invalid inputs. |
 | tests/test_stem_player.py | 21 | WAV loading and validation, thread-based gain updates, invalid gains, commands, callback output, live smoothing, underruns, final padding, callback failure reporting, stream cleanup, device listing, and console completion. |
+| tests/test_presets.py | 29 | Exact preset values, unknown modes, independent copies, clamping without mutation, missing fields, invalid values, extra fields, and large integers. |
+| tests/test_bridge.py | 22 | Valid and malformed messages, both published topics, v2 callbacks, subscription restoration, retry configuration, connection and publish errors, and cleanup. |
 
 A **fixture** supplies repeatable test data. A **mock** stands in for an external dependency, such as an output stream, so a test can observe calls without using hardware. **Parametrization** runs one test function with several inputs, explaining why the case count exceeds the number of test functions.
 
 The checker tests use unittest, which pytest can also discover. Mixer tests use deterministic generated arrays. Player tests write tiny WAV fixtures to temporary directories and simulate sounddevice callbacks and stream completion.
 
-The full 47-case suite passed during the player implementation. On November 29, test collection again confirmed 47 discoverable cases; this documentation update did not rerun all 47 cases. The checker and player's help command were run again successfully.
+The full suite passed all 98 cases on November 29 after adding presets and the MQTT bridge. That includes the previous 47 checker/mixer/player cases and 51 new preset/bridge cases. MQTT tests use fake clients; no live broker or ESP32 was exercised by them.
 
 Simulated tests confirm the expected code behavior. They do not prove that a particular physical device, driver, or machine will play without glitches. Physical audio output was not verified as part of these implementation checks.
 
@@ -558,13 +695,16 @@ Simulated tests confirm the expected code behavior. They do not prove that a par
 | +6 dB does not sound exactly twice as loud | It nearly doubles amplitude before mixing; perceived loudness differs, and the limiter can reduce final peaks. |
 | Changes take a little time | The default exponential smoothing intentionally approaches the target over time. |
 | Memory use is high | The player loads all four stereo stems before playback, and stacking can temporarily require additional memory. It does not stream WAV data from disk in small pieces. |
-| No context switching or feedback page exists | Those components are planned. The current interface is terminal gain control. |
+| Bridge publishes gains but the song does not change | The MQTT bridge is implemented, but the player does not subscribe to mix/gains yet. Use terminal commands for playback control. |
+| The bridge keeps retrying | Check that Mosquitto is running on the selected host, port 1883. Connection attempts and reconnects are logged. |
+| The bridge ignores a context message | Send the lowercase plain text casual, workout, or focus, rather than JSON or a gain dictionary, to context/mode. |
+| No feedback page exists | The Flask UI and feedback persistence remain planned. |
 
-Additional current limits: there is no playlist, seek, pause, feedback persistence, automatic feature extraction, model training, or broker connection in the inspected application code. The local license-notes file is empty, and the README still has setup-era placeholders.
+Additional current limits: there is no playlist, seek, pause, feedback persistence, automatic feature extraction, trained model, ESP32 firmware, or MQTT gain subscriber in the player. The bridge uses fixed presets rather than a learned model. The local license-notes file is empty, and the README still has setup-era placeholders.
 
 ## 14. An explanation you can give aloud
 
-> Our project separates each song offline into drums, bass, vocals, and other instruments. The part we have implemented checks those files, loads them into memory, and plays them while letting us adjust each stem's volume. The player handles files, terminal commands, and the sound device, while a separate NumPy module handles gain conversion, smoothing, mixing, and limiting. A small locked gain-state object lets the command thread safely share target values with the audio callback. We have tests that simulate playback without requiring speakers. The next planned connection is an ESP32 context message going through MQTT to a server model that predicts the four gains.
+> Our project separates each song offline into drums, bass, vocals, and other instruments. The part we have implemented checks those files, loads them into memory, and plays them while letting us adjust each stem's volume. The player handles files, terminal commands, and the sound device, while a separate NumPy module handles gain conversion, smoothing, mixing, and limiting. A small locked gain-state object lets the command thread safely share target values with the audio callback. We have tests that simulate playback without requiring speakers. We have also implemented a separate MQTT bridge that turns a context name into four starting preset gains and a device command. The player does not consume those network gains yet. ESP32 firmware, connecting the player to MQTT, and replacing presets with model predictions are future work.
 
 Useful follow-up explanations:
 

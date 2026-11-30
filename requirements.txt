@@ -1,4 +1,4 @@
-paho-mqtt
+paho-mqtt>=2,<3
 numpy
 scipy
 soundfile
