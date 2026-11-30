@@ -14,6 +14,14 @@ from player import stem_player
 from player.mixer import mix_block, smooth_gains, soft_limit
 
 
+@pytest.fixture(autouse=True)
+def fake_player_mqtt(monkeypatch):
+    """Keep existing playback tests independent of a broker or network thread."""
+    connection = Mock()
+    monkeypatch.setattr(stem_player, "PlayerMQTT", Mock(return_value=connection))
+    return connection
+
+
 @pytest.fixture
 def stem_folder(tmp_path):
     """Create four small stereo files outside the repository in the expected order."""
@@ -187,7 +195,7 @@ def test_main_finishes_and_closes_stream(player, monkeypatch, capsys, failed):
 
 
 @pytest.mark.parametrize("command", ["quit", KeyboardInterrupt()])
-def test_main_user_exit_closes_stream(player, monkeypatch, capsys, command):
+def test_main_user_exit_closes_stream(player, monkeypatch, capsys, command, fake_player_mqtt):
     """Both quit and Ctrl+C must leave the stream's cleanup block."""
     stream = MagicMock()
     factory = Mock(return_value=stream)
@@ -197,6 +205,8 @@ def test_main_user_exit_closes_stream(player, monkeypatch, capsys, command):
     monkeypatch.setattr(stem_player, "read_command", reader)
     assert stem_player.main(["unused", "--blocksize", "256"]) == 0
     stream.__exit__.assert_called_once()
+    fake_player_mqtt.start.assert_called_once_with("localhost")
+    fake_player_mqtt.stop.assert_called_once()
     assert factory.call_args.kwargs["blocksize"] == 256
     assert "Underruns: 0" in capsys.readouterr().out
 
@@ -223,3 +233,47 @@ def test_console_input_and_song_end(monkeypatch, completed):
     assert stem_player.read_command(finished) == (None if completed else "bass 6")
     if completed:
         keyboard.getwch.assert_not_called()
+
+
+def test_main_broker_option_and_poll_hook(player, monkeypatch, fake_player_mqtt):
+    """Pass the broker option through and keep status polling alive between commands."""
+    monkeypatch.setattr(stem_player.sd, "OutputStream", MagicMock())
+    monkeypatch.setattr(stem_player, "load_stems", Mock(return_value=(player.stems, 44100)))
+    commands = iter(["bass 6", "status", "quit"])
+
+    def read_with_poll(finished, on_poll):
+        """Simulate a console poll before each typed command."""
+        on_poll()
+        return next(commands)
+
+    monkeypatch.setattr(stem_player, "read_command", read_with_poll)
+    assert stem_player.main(["unused", "--broker", "test-broker"]) == 0
+    fake_player_mqtt.start.assert_called_once_with("test-broker")
+    assert fake_player_mqtt.tick.call_count >= 3
+    fake_player_mqtt.stop.assert_called_once()
+    active_player = stem_player.PlayerMQTT.call_args.args[0]
+    assert active_player.gains.snapshot()[1] == 6
+
+
+def test_console_calls_status_poll_hook(monkeypatch):
+    """Status scheduling must run while a user types, before Enter is pressed."""
+    finished = Mock()
+    finished.wait.return_value = False
+    keyboard = SimpleNamespace(kbhit=lambda: True, getwch=Mock(side_effect=list("status\r")))
+    monkeypatch.setitem(sys.modules, "msvcrt", keyboard)
+    monkeypatch.setattr(stem_player.sys, "platform", "win32")
+    monkeypatch.setattr(stem_player.sys, "stdin", SimpleNamespace(isatty=lambda: True))
+    poll = Mock()
+    assert stem_player.read_command(finished, on_poll=poll) == "status"
+    assert poll.call_count == len("status\r")
+
+
+def test_mqtt_startup_error_cleans_up(player, monkeypatch, fake_player_mqtt):
+    """Clean up a failed MQTT startup before an audio stream is opened."""
+    stream = Mock()
+    monkeypatch.setattr(stem_player.sd, "OutputStream", stream)
+    monkeypatch.setattr(stem_player, "load_stems", Mock(return_value=(player.stems, 44100)))
+    fake_player_mqtt.start.side_effect = RuntimeError("test startup failure")
+    assert stem_player.main(["unused"]) == 1
+    stream.assert_not_called()
+    fake_player_mqtt.stop.assert_called_once()

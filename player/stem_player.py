@@ -1,6 +1,7 @@
 """Play four local stems: python player/stem_player.py <stem_folder>."""
 
 import argparse
+import logging
 from pathlib import Path
 import sys
 import threading
@@ -9,11 +10,13 @@ import numpy as np
 import sounddevice as sd
 import soundfile as sf
 
-# Support both the requested script command and imports from tests.
-if __package__:
-    from .mixer import mix_block, smooth_gains, soft_limit
-else:
-    from mixer import mix_block, smooth_gains, soft_limit
+# Direct script execution starts in player/, so add the root for shared imports.
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from player.mixer import mix_block, smooth_gains, soft_limit
+from player.mqtt_control import PlayerMQTT
+from server.presets import GAIN_KEYS, validate_gains
 
 STEM_NAMES = ("drums", "bass", "vocals", "other")
 
@@ -27,9 +30,10 @@ class GainState:
         self._lock = threading.Lock()
 
     def snapshot(self):
-        """Return a separate copy so callers cannot change shared gains by mistake."""
-        with self._lock:
-            return self._target.copy()
+        """Copy a stable target array without waiting for the writers lock."""
+        # Writers replace arrays instead of changing the published array in place.
+        target = self._target
+        return target.copy()
 
     def set_gain(self, stem, db):
         """Set one named stem in dB, clamping it to the mixer's supported range."""
@@ -40,12 +44,24 @@ class GainState:
             raise ValueError("gain must be a finite number")
         index = STEM_NAMES.index(stem)
         with self._lock:
-            self._target[index] = np.clip(db, -24.0, 12.0)
+            target = self._target.copy()
+            target[index] = np.clip(db, -24.0, 12.0)
+            self._target = target
 
     def reset(self):
         """Restore all four target gains to 0 dB in a single locked update."""
         with self._lock:
-            self._target.fill(0)
+            self._target = np.zeros(4, dtype=np.float32)
+
+
+    def replace_gains(self, payload_dict):
+        """Validate and clamp a complete gain dict before swapping all four targets."""
+        validated = validate_gains(payload_dict)
+        if validated is None:
+            raise ValueError("expected four finite numeric dB gains")
+        target = np.array([validated[key] for key in GAIN_KEYS], dtype=np.float32)
+        with self._lock:
+            self._target = target
 
 
 def load_stems(folder):
@@ -136,7 +152,7 @@ def handle_command(command, gains):
     return True
 
 
-def read_command(finished):
+def read_command(finished, on_poll=None):
     """Poll the Windows console so song completion can interrupt a partial command."""
     # input() could block forever after playback ends, so read one key at a time.
     if sys.platform != "win32" or not sys.stdin.isatty():
@@ -146,6 +162,8 @@ def read_command(finished):
     characters = []
     print("> ", end="", flush=True)
     while not finished.wait(0.02):
+        if on_poll is not None:
+            on_poll()  # Main-thread status scheduling continues while waiting for keys.
         if not msvcrt.kbhit():
             continue
         key = msvcrt.getwch()
@@ -176,13 +194,16 @@ def main(argv=None):
     parser.add_argument("--list-devices", action="store_true", help="list devices and exit")
     parser.add_argument("--device", type=int, help="output device number")
     parser.add_argument("--blocksize", type=int, default=1024)
+    parser.add_argument("--broker", default="localhost", help="MQTT broker host")
     args = parser.parse_args(argv)
     if not args.list_devices and args.stem_folder is None:
         parser.error("stem_folder is required unless --list-devices is used")
     if args.blocksize <= 0:
         parser.error("--blocksize must be positive")
 
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     player = None
+    connection = None
     try:
         if args.list_devices:
             print(sd.query_devices())
@@ -190,6 +211,8 @@ def main(argv=None):
         stems, sample_rate = load_stems(args.stem_folder)
         gains = GainState()
         player = StemPlayer(stems, sample_rate, gains)
+        connection = PlayerMQTT(player, args.stem_folder.resolve().name)
+        connection.start(args.broker)
         print(f"Loaded {stems.shape[1] / sample_rate:.2f} seconds at {sample_rate} Hz.")
         print("Commands: drums DB, bass DB, vocals DB, other DB, reset, status, quit")
 
@@ -199,8 +222,10 @@ def main(argv=None):
             device=args.device, blocksize=args.blocksize,
             callback=player.callback, finished_callback=player.finished.set,
         ):
+            connection.tick()
             while not player.finished.is_set():
-                command = read_command(player.finished)
+                connection.tick()
+                command = read_command(player.finished, on_poll=connection.tick)
                 if command is None or not handle_command(command, gains):
                     break
             if player.error is not None:
@@ -215,8 +240,12 @@ def main(argv=None):
         print(f"Error: {error}", file=sys.stderr)
         return 1
     finally:
-        if player is not None:
-            print(f"Underruns: {player.underruns}")
+        try:
+            if connection is not None:
+                connection.stop()
+        finally:
+            if player is not None:
+                print(f"Underruns: {player.underruns}")
 
 
 if __name__ == "__main__":

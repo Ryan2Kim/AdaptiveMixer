@@ -32,3 +32,9 @@
 | 2026-11-29 | AGENTS.md | Added the user-confirmed starting preset table and the ongoing documentation-update rule while preserving the pre-existing MQTT contract. | Pending your review. |
 | 2026-11-29 | PROJECT_DOCUMENTATION.md | Updated existing status sections and added preset validation, MQTT function explanations, reconnect behavior, contract details, tests, and broker demo instructions. | Pending your review. |
 | 2026-11-29 | AI_USAGE.md | Recorded all files assisted during the preset and bridge work. | Pending your review. |
+| 2026-11-29 | player/stem_player.py | Added the broker option, shared gain validation, whole-array target replacement, nonblocking snapshots, MQTT lifecycle, and main-thread status polling; preserved the audio callback source. | Pending your review. |
+| 2026-11-29 | player/mqtt_control.py | Added the Paho API v2 background gain subscriber, reconnect logging, periodic status output, and stopped-status cleanup. | Pending your review. |
+| 2026-11-29 | tests/test_stem_player.py | Isolated playback tests from MQTT and added three cases for broker forwarding, console status polling, and startup-error cleanup. | Pending your review. |
+| 2026-11-29 | tests/test_player_mqtt.py | Added 23 cases for MQTT parsing, clamping, whole-array concurrency, nonblocking snapshots, in-memory bridge routing, status timing, and cleanup. | Pending your review. |
+| 2026-11-29 | PROJECT_DOCUMENTATION.md | Updated file roles, three-thread playback flow, gain sharing, MQTT functions, telemetry, test results, connected demo steps, and remaining work. | Pending your review. |
+| 2026-11-29 | AI_USAGE.md | Recorded all files assisted during player MQTT integration. | Pending your review. |
