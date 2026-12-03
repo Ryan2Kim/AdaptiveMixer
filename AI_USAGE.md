@@ -38,3 +38,12 @@
 | 2026-11-29 | tests/test_player_mqtt.py | Added 23 cases for MQTT parsing, clamping, whole-array concurrency, nonblocking snapshots, in-memory bridge routing, status timing, and cleanup. | Pending your review. |
 | 2026-11-29 | PROJECT_DOCUMENTATION.md | Updated file roles, three-thread playback flow, gain sharing, MQTT functions, telemetry, test results, connected demo steps, and remaining work. | Pending your review. |
 | 2026-11-29 | AI_USAGE.md | Recorded all files assisted during player MQTT integration. | Pending your review. |
+| 2026-12-03 | esp32/mixer_node/main/station_example_main.c | Preserved Kconfig Wi-Fi setup, removed credential logs, added beginner comments, and started mixer services only after an IP is acquired. | Pending your review. |
+| 2026-12-03 | esp32/mixer_node/main/mixer_node.c | Added table-driven CYCLE/DIRECT buttons, a queue-only ISR, per-button 50 ms debounce, managed MQTT events/publishing, command logs, and five-second RSSI status. | Pending your review. |
+| 2026-12-03 | esp32/mixer_node/main/mixer_node.h | Declared the mixer startup function connecting station initialization to the new module. | Pending your review. |
+| 2026-12-03 | esp32/mixer_node/main/Kconfig.projbuild | Added broker URI, the default CYCLE/DIRECT layout choice, fixed BOOT GPIO0, and configurable DIRECT pins. | Pending your review. |
+| 2026-12-03 | esp32/mixer_node/main/CMakeLists.txt | Registered the new source and explicit GPIO, timer, network, FreeRTOS, and managed-MQTT dependencies. | Pending your review. |
+| 2026-12-03 | esp32/mixer_node/README.md | Replaced upstream example instructions with configuration, build/flash commands for the user, wiring, layout switching, local API verification, and a hardware acceptance demo. | Pending your review. |
+| 2026-12-03 | tests/test_esp32_config.py | Added 14 static source/config checks that do not compile or flash the firmware. | Pending your review. |
+| 2026-12-03 | PROJECT_DOCUMENTATION.md | Added the hardware-stage walkthrough and updated current/planned architecture, file roles, MQTT contract status, and the pending Python karaoke integration. | Pending your review. |
+| 2026-12-03 | AI_USAGE.md | Recorded all nine files assisted during the firmware implementation; no build or flash was performed. | Pending your review. |

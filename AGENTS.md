@@ -1,29 +1,37 @@
 # Project: Adaptive Mixer (EE 250 final project, due Dec 7, 2026)
-A live music mixer. Audio from a local player is routed through a virtual cable
-(VB-Cable) into Python, split into 4 stems in real time by a pretrained HS-TasNet
-ONNX model (44.1 kHz stereo), re-mixed with per-stem gains, and played to the
-speakers. Gains depend on a context chosen with 4 buttons on an ESP32-S3 (casual,
-workout, focus, karaoke) and on live features of the music. A website (plain
-HTML/CSS/JS, MQTT over WebSockets, no Flask) shows and controls everything.
+A music player for the user's own mp3 files that re-mixes stems live. Each song is
+prepared once with Demucs (htdemucs, run from the separate environment ~/demucs-env)
+into 4 stems: drums, bass, vocals, other (WAVs in stems/htdemucs/<song_id>/). A Python
+player mixes the stems with per-stem gains. Gains depend on a context chosen with 4
+buttons on an ESP32-S3 (casual, workout, focus, karaoke) or on the website, and on
+features of the song computed from its stems. A website (plain HTML/CSS/JS, MQTT over
+WebSockets, no Flask) shows and controls everything.
 
 # Architecture (do not change without asking)
 - Nodes: ESP32-S3 (ESP-IDF v6.1-beta1, C), laptop (Mosquitto broker, bridge.py,
-  live_player.py), and the browser website.
-- Only small JSON/text messages travel over MQTT, never audio. Never save audio.
+  stem_player.py), and the browser website.
+- Only small JSON/text messages travel over MQTT, never audio. Never commit, upload
+  or share audio or stems.
 - Stem order everywhere: drums, bass, vocals, other.
-- The old file-based player (player/stem_player.py) stays as an offline fallback.
+- Songs must be prepared before playback (minutes); prepared songs play instantly.
+- Song features (tempo_bpm, bass_low_share, drums_share, bass_share, vocal_share,
+  brightness) are computed once from the stems at prepare time (FFT) and saved in
+  data/song_features.json.
 
 # MQTT contract (single source of truth)
-- context/mode      ESP32 or website -> bridge: casual|workout|focus|karaoke (QoS 1, retained)
-- mix/gains         bridge -> player: {"drums_db":0,"bass_db":0,"vocals_db":0,"other_db":0}
-- player/status     player -> all: {"song":"","playing":true,"underruns":0,"rtf":0.0}
-- player/features   player -> bridge, website: tempo_bpm, bass_low_share, drums_share,
-                    bass_share, vocal_share, brightness, spectrum bins, stem levels (~5 Hz)
-- feedback/gains    website -> bridge: manual slider gains, same JSON as mix/gains
-- feedback/label    website -> bridge: save current context + features + gains as a training row
-- model/retrain     website -> bridge: refit the model; bridge replies on model/status
-- device/cmd        bridge -> ESP32: plain text status
-- device/status     ESP32 -> all: {"rssi":-55} every 5 s
+- context/mode     ESP32 or website -> bridge: casual|workout|focus|karaoke (QoS 1, retained)
+- mix/gains        bridge -> player: {"drums_db":0,"bass_db":0,"vocals_db":0,"other_db":0}
+- player/status    player -> all: {"song":"","playing":true,"position_s":0,"underruns":0}
+- player/features  player -> website: level meters and spectrum bins, ~5 Hz
+- player/cmd       website -> player: {"action":"play","song":"song01"} | pause | stop
+- library/list     bridge -> website (retained): [{"id":"song01","title":"","state":
+                   "not_prepared|preparing|ready"}]
+- library/prepare  website -> bridge: {"song":"song01"} (runs Demucs in the background)
+- feedback/gains   website -> bridge: slider gains, same JSON as mix/gains
+- feedback/label   website -> bridge: save current context + features + gains as a training row
+- model/retrain    website -> bridge; bridge replies on model/status
+- device/cmd       bridge -> ESP32: plain text status
+- device/status    ESP32 -> all: {"rssi":-55} every 5 s
 - Python uses paho-mqtt 2.x (CallbackAPIVersion.VERSION2), subscribes in on_connect.
 - Incoming messages are untrusted: validate, clamp gains to [-24, +12] dB, log and
   ignore anything malformed.
@@ -34,11 +42,22 @@ HTML/CSS/JS, MQTT over WebSockets, no Flask) shows and controls everything.
 - Presets (dB, drums/bass/vocals/other): casual 0/0/0/0, workout +3/+6/0/-2,
   focus -2/-2/-6/0.
 - Prediction = preset + learned adjustment (ridge regression on the residual).
-  Inputs: 3 context one-hot columns + features tempo_bpm, bass_low_share, drums_share,
-  bass_share, vocal_share, brightness (standardized). Outputs: 4 dB adjustments.
+  Inputs: 3 context one-hot columns + the 6 song features (standardized).
+  Outputs: 4 dB adjustments.
 - Training rows come only from "This mix is right": data/mixes.csv, numbers only.
-  Synthetic test data must be labeled as such and never used for reported results.
+  Synthetic data must be labeled and never used for reported results.
 - Evaluate with leave-one-song-out cross-validation vs presets and a per-context average.
+
+# Hardware stages (firmware must support both)
+- Stage 1 (now): one button, the board's BOOT button on GPIO0 (active low, the board
+  already has a pull-up). Each press cycles casual -> workout -> focus -> karaoke ->
+  casual and publishes the new mode.
+- Stage 2 (later): four external buttons wired between GPIO4/5/6/7 and GND (internal
+  pull-ups): GPIO4 casual, GPIO5 workout, GPIO6 focus, GPIO7 karaoke. Each press
+  selects its mode directly.
+- Firmware must be table-driven: one array of {gpio, mode}, plus a Kconfig choice
+  "Button layout" with CYCLE (one button, default) and DIRECT (four buttons). Moving
+  from stage 1 to stage 2 must be a menuconfig change plus wiring, never a rewrite.
 
 # Rules
 - Native Windows 11, PowerShell, VS Code. No WSL. Use pathlib. Python 3.11+.

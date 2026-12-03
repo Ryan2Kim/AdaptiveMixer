@@ -83,7 +83,6 @@ def load_stems(folder):
         sample_rate = rate
     return np.stack(blocks), sample_rate
 
-
 class StemPlayer:
     """Keep playback progress and callback state separate from terminal commands."""
 

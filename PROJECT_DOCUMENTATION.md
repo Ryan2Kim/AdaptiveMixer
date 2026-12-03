@@ -1,6 +1,6 @@
 # Adaptive Mixer: Project Walkthrough
 
-Updated: November 29, 2026. This guide describes the files currently in the repository and the work completed so far. Read it alongside the source code when preparing to explain the project.
+Updated: December 3, 2026. This guide describes the files currently in the repository and the work completed so far. Read it alongside the source code when preparing to explain the project.
 
 ## Contents
 
@@ -18,10 +18,11 @@ Updated: November 29, 2026. This guide describes the files currently in the repo
 12. [What the tests prove](#12-what-the-tests-prove)
 13. [Current limits and troubleshooting](#13-current-limits-and-troubleshooting)
 14. [An explanation you can give aloud](#14-an-explanation-you-can-give-aloud)
+15. [ESP32 firmware and hardware stages](#15-esp32-firmware-and-hardware-stages)
 
 ## 1. What the project does
 
-The EE 250 final project is a context-adaptive music mixer. The intended system changes the balance of a song depending on whether someone is working out, focusing, or listening casually.
+The EE 250 final project is a context-adaptive music mixer. The intended system changes the balance of a song depending on whether someone is working out, focusing, listening casually, or choosing karaoke.
 
 A song is prepared offline using Demucs, which separates it into four **stems**: drums, bass, vocals, and other instruments. During playback, we adjust the volume of each stem independently and add the stems together.
 
@@ -35,7 +36,7 @@ The code currently implements the local playback foundation:
 - Translate MQTT context messages into validated starting presets and device commands.
 - Test these behaviors using small generated arrays, temporary WAV files, simulated audio streams, and fake MQTT clients.
 
-The server includes a preset-based MQTT bridge: it receives a context name and publishes four dB gains plus a device command. The player now subscribes to those gains in a Paho background thread while keeping terminal commands available. It also publishes song, playing, and underrun status about once per second. ESP32 firmware, the machine-learning model, and the Flask feedback page remain planned.
+The server includes a preset-based MQTT bridge: it receives a context name and publishes four dB gains plus a device command. The player now subscribes to those gains in a Paho background thread while keeping terminal commands available. It also publishes song, playing, and underrun status about once per second. ESP32 firmware source now supports both hardware stages and RSSI telemetry, but has not been built or flashed during this work. The machine-learning model and browser website remain planned.
 
 ## 2. Work completed so far
 
@@ -49,6 +50,7 @@ The dates below follow the development records in `AI_USAGE.md`.
 | Stem playback, November 28 | Added `player/stem_player.py` and simulated-playback tests. | Connects the mixer math to local WAV files and an output device. |
 | MQTT presets and bridge, November 29 | Added server/presets.py, server/bridge.py, and their tests. Recorded the confirmed preset table in AGENTS.md and required Paho 2.x. | Adds the first context-to-gains network component while keeping playback integration explicit as future work. |
 | MQTT player, November 29 | Added player/mqtt_control.py and connected it to stem_player.py. Added whole-array gain replacement, nonblocking snapshots, periodic status, and tests. | Completes the context-to-local-playback software path without adding network work to the audio callback. |
+| ESP32 firmware, December 3 | Extended the user's ESP-IDF station copy with table-driven CYCLE/DIRECT buttons, retained mode publishing, command logs, RSSI telemetry, Kconfig, and wiring instructions. | Adds the hardware-side source; 14 source/config checks passed without compiling or flashing. |
 | Current supporting files | The repository also contains `pytest.ini` and an empty `data/LICENSES.md`. | Test discovery is configured; the license-notes file still needs content. |
 | This guide, November 29 | Documents the current implementation, its connections, and planned extensions. | Provides a study and presentation reference. |
 
@@ -86,6 +88,13 @@ Ignore rules do not remove files that Git already tracks. Also, ignoring `stems/
 | [server/bridge.py](server/bridge.py) | Connects to MQTT, subscribes to context/mode, and publishes preset gains and device commands. |
 | [tests/test_presets.py](tests/test_presets.py) | Checks known and unknown modes, independent copies, required gain fields, numeric validation, and clamping. |
 | [tests/test_bridge.py](tests/test_bridge.py) | Uses a fake Paho client to check messages, v2 callbacks, subscription restoration, reconnect settings, logging, and shutdown. |
+| [esp32/mixer_node/README.md](esp32/mixer_node/README.md) | Firmware file map, verified local API sources, build/flash commands for the user, layout configuration, wiring, and acceptance demo. |
+| [esp32/mixer_node/main/station_example_main.c](esp32/mixer_node/main/station_example_main.c) | Original Wi-Fi setup with private Kconfig credentials; starts mixer services only after an IP is acquired. |
+| [esp32/mixer_node/main/mixer_node.c](esp32/mixer_node/main/mixer_node.c) | Shared button table, queue-only ISR, worker debounce, MQTT events, publish logs, and five-second RSSI task. |
+| [esp32/mixer_node/main/mixer_node.h](esp32/mixer_node/main/mixer_node.h) | Declares the startup function used by station code. |
+| [esp32/mixer_node/main/Kconfig.projbuild](esp32/mixer_node/main/Kconfig.projbuild) | Wi-Fi options plus broker URI, CYCLE/DIRECT choice, and GPIO options. |
+| [esp32/mixer_node/main/CMakeLists.txt](esp32/mixer_node/main/CMakeLists.txt) | Registers both sources and their explicit ESP-IDF / managed-MQTT dependencies. |
+| [tests/test_esp32_config.py](tests/test_esp32_config.py) | Fourteen source/configuration checks; never compiles or flashes firmware. |
 | [data/LICENSES.md](data/LICENSES.md) | Currently empty. It is a place to record audio sources and license notes; it does not currently document any permissions. |
 
 ### Folders and generated items
@@ -98,8 +107,8 @@ Ignore rules do not remove files that Git already tracks. Also, ignoring `stems/
 | `scripts/` | Standalone utilities, currently the stem checker. |
 | `tests/` | Automated tests. They are development tools, not part of normal playback. |
 | `data/` | Reserved for features and feedback data; currently includes the empty license-notes file. |
-| `server/` | Contains the preset helpers and MQTT bridge; model and Flask features remain planned. |
-| `esp32/` | Reserved for ESP32-S3 firmware. |
+| `server/` | Contains the preset helpers and MQTT bridge; the residual model and browser integration remain planned. |
+| `esp32/` | Contains mixer_node, the ESP-IDF 6.1-beta1 / managed-MQTT firmware project. See section 15 and its README for both hardware stages. |
 | `.venv/` | Local Python environment containing installed libraries. Generated locally and ignored by Git. |
 | `.git/` | Git's version history and repository metadata. |
 | `__pycache__/` | Python-generated bytecode caches that may appear when modules are imported. |
@@ -449,7 +458,7 @@ The WAV files on disk never change. The adjustment exists in playback memory and
 | SciPy | No current application imports. | Available for future signal-processing work; no particular feature is implemented with it yet. |
 | scikit-learn | No current application imports. | Planned small model predicting four gains. |
 | pandas | No current application imports. | Planned tabular features and feedback data handling. |
-| Flask | No current application imports. | Planned slider-feedback web UI. |
+| Flask | No current application imports; still listed in requirements.txt from initial setup. | Legacy dependency: current AGENTS.md specifies plain HTML/CSS/JS with MQTT over WebSockets, not Flask. |
 
 Python's standard library supplies pathlib, argparse, threading, sys, msvcrt, json, logging, time, unittest, tempfile, wave, and test helpers.
 
@@ -470,7 +479,7 @@ plain-text context/mode message
     -> bridge publishes mode:<mode> to device/cmd
 ```
 
-This path does not load or send audio. The player's Paho background thread now receives mix/gains and replaces its complete gain targets, which feed the existing smoother and mixer. The device/cmd output is implemented in the bridge, but ESP32 firmware to consume it is still planned.
+This path does not load or send audio. The player's Paho background thread now receives mix/gains and replaces its complete gain targets, which feed the existing smoother and mixer. The device/cmd output is implemented in the bridge, and the new firmware subscribes and logs its length-delimited messages. Firmware behavior still needs a user-run build and hardware verification.
 
 The bridge is a temporary preset-based source of gains for the eventual adaptive system. It does not train or call a model and does not use song features.
 
@@ -509,11 +518,15 @@ AGENTS.md is the project contract. The bridge implements the three topics marked
 
 | Required MQTT topic | Payload and purpose | Current implementation |
 | --- | --- | --- |
-| context/mode | Plain text casual, workout, or focus; publishers use QoS 1 and retain the current mode. | Bridge subscribes at QoS 1 after each successful connection. |
+| context/mode | Plain text casual, workout, focus, or karaoke; QoS 1, retained. | Firmware publishes all four. The existing bridge recognizes only the first three until its karaoke rule is added. |
 | mix/gains | JSON with drums_db, bass_db, vocals_db, and other_db. | Bridge publishes at QoS 1, not retained; player subscribes at QoS 1, validates/clamps JSON, and replaces targets. |
-| device/cmd | Plain text such as mode:workout. | Bridge publishes at QoS 1, not retained. ESP32 consumption remains planned. |
+| device/cmd | Plain text such as mode:workout. | Bridge publishes at QoS 1, not retained. Firmware subscribes at each MQTT connection and logs messages. |
 | player/status | JSON such as {"song":"song01","playing":true,"underruns":0}. | Player publishes about once per second at QoS 0, not retained, plus a best-effort stopped message on exit. No server status subscriber is implemented yet. |
-| feedback/adjust | Reserved for feedback adjustments. | Not implemented; detailed payload format remains to be defined. |
+| device/status | JSON such as {"rssi":-55}, every five seconds. | Firmware samples AP RSSI and queues non-retained QoS 0 status while connected. |
+| feedback/gains, feedback/label | Website slider gains and human-approved training labels. | Current AGENTS.md contract; not implemented. Replaces the initial feedback/adjust plan. |
+| player/cmd, player/features | Website playback commands and approximately 5 Hz meters/spectrum. | Planned; current player does not implement these topics. |
+| library/list, library/prepare | Retained song-state list and background stem preparation requests. | Planned. |
+| model/retrain, model/status | Retraining requests and model status. | Planned. |
 
 A **broker** routes messages by topic. The project uses Mosquitto on the laptop, port 1883. A **subscriber** asks for a topic; a **publisher** sends data to it.
 
@@ -561,20 +574,21 @@ Ctrl+C stops the bridge, and the finally block calls disconnect. Normal shutdown
 The eventual path is:
 
 ```text
-ESP32-S3 chooses workout / focus / casual
+ESP32-S3 or website chooses casual / workout / focus / karaoke
     -> context/mode over MQTT
-    -> server combines context with four song features
-    -> scikit-learn model predicts four dB gains
+    -> server combines learned context with six song features
+    -> ridge model predicts adjustments added to the preset
+    -> karaoke instead uses a fixed gain rule
     -> mix/gains over MQTT
     -> player's implemented subscriber updates GainState
     -> existing smoothing, mixing, limiting, and local playback
 ```
 
-The model input remains seven numbers: three one-hot context columns and four song features. One-hot means one context column is 1 and the others are 0. The output remains four dB gains.
+The December 3 AGENTS.md updates the planned model to nine inputs: three one-hot learned contexts plus six standardized features (tempo_bpm, bass_low_share, drums_share, bass_share, vocal_share, brightness). One-hot means one context column is 1 and the others are 0. Ridge regression predicts four residual dB adjustments, which are added to the context preset. Karaoke is never learned: its planned fixed rule is drums/bass/other +3 dB and vocals -24 dB.
 
-The specific features, training data, fitted model, and feedback-to-training workflow are not implemented. Fixed presets currently fill the gain-selection role without changing that future model contract.
+Those features are intended to be computed from stems once during preparation and stored in data/song_features.json. Human-approved labels are intended for data/mixes.csv, with leave-one-song-out evaluation. These feature/model/data workflows are specifications, not implemented functionality in the current files. The bridge still uses the three fixed starting presets and does not yet implement karaoke.
 
-The Flask slider UI is intended to collect feedback. Existing terminal commands adjust live targets only; they do not persist feedback or train a model.
+The current website plan is plain HTML/CSS/JS using MQTT over WebSockets, without Flask. It is intended to control playback, preparation, and feedback. Existing terminal commands adjust live targets only; they do not persist feedback or train a model.
 
 ## 11. How to run the current project
 
@@ -725,12 +739,15 @@ Run one area at a time:
 | tests/test_player_mqtt.py | 23 | Background Paho setup, reconnect subscriptions, JSON rejection/clamping, complete concurrent gain updates, nonblocking snapshots, bridge-to-player routing, status timing, and network cleanup. |
 | tests/test_presets.py | 29 | Exact preset values, unknown modes, independent copies, clamping without mutation, missing fields, invalid values, extra fields, and large integers. |
 | tests/test_bridge.py | 22 | Valid and malformed messages, both published topics, v2 callbacks, subscription restoration, retry configuration, connection and publish errors, and cleanup. |
+| tests/test_esp32_config.py | 14 | Static source/config checks for ISR boundaries, table layouts, GPIO defaults, first cycle mode, debounce, publish flags, subscription placement, RSSI timing, and startup dependencies. |
 
 A **fixture** supplies repeatable test data. A **mock** stands in for an external dependency, such as an output stream, so a test can observe calls without using hardware. **Parametrization** runs one test function with several inputs, explaining why the case count exceeds the number of test functions.
 
 The checker tests use unittest, which pytest can also discover. Mixer tests use deterministic generated arrays. Player tests write tiny WAV fixtures to temporary directories and simulate sounddevice callbacks and stream completion.
 
 The full suite passed all 124 cases on November 29 after MQTT player integration. This adds 23 MQTT-player cases and 3 player integration cases to the previous 98-case suite. The callback source was also checked to remain unchanged. MQTT tests use fake clients, including an in-memory bridge-to-player route; no live broker, ESP32, or physical audio output was exercised by them.
+
+On December 3, the 14 firmware source/configuration checks passed. The previous 124-case Python suite was not rerun for this C-only feature; Python application code was not changed. Static checks do not validate C compilation, MQTT over real Wi-Fi, debounce on electrical signals, or physical pins.
 
 Simulated tests confirm the expected code behavior. They do not prove that a particular physical device, driver, or machine will play without glitches. Physical audio output was not verified as part of these implementation checks.
 
@@ -754,13 +771,14 @@ Simulated tests confirm the expected code behavior. They do not prove that a par
 | Bridge publishes gains but the song does not change | Ensure both processes use the same broker and the player has subscribed. Gain outputs are not retained, so publish the context after the player connects. |
 | The bridge or player keeps retrying | Check that Mosquitto is running on the selected host, port 1883. The player's audio and typed controls remain usable while its background client retries. |
 | The bridge ignores a context message | Send the lowercase plain text casual, workout, or focus, rather than JSON or a gain dictionary, to context/mode. |
-| No feedback page exists | The Flask UI and feedback persistence remain planned. |
+| No feedback page exists | The HTML/CSS/JS website and feedback persistence remain planned. |
+| Firmware publishes karaoke but audio stays unchanged | The current Python bridge still ignores karaoke. Its fixed karaoke gain rule is a separate follow-up. |
 
-Additional current limits: there is no playlist, seek, pause, feedback persistence, automatic feature extraction, trained model, or ESP32 firmware. The bridge uses fixed presets rather than a learned model. The local license-notes file is empty, and the README still has setup-era placeholders.
+Additional current limits: there is no playlist, seek, pause, feedback persistence, automatic feature extraction, or trained model. Firmware source exists but has not been compiled or tested on a board during this change. The bridge uses fixed presets rather than a learned model. The local license-notes file is empty, and the README still has setup-era placeholders.
 
 ## 14. An explanation you can give aloud
 
-> Our project separates each song offline into drums, bass, vocals, and other instruments. The part we have implemented checks those files, loads them into memory, and plays them while letting us adjust each stem's volume. The player handles files, terminal commands, and the sound device, while a separate NumPy module handles gain conversion, smoothing, mixing, and limiting. A small gain-state object serializes writers and swaps complete arrays, letting the audio callback take a consistent snapshot without waiting for the writer lock. We have tests that simulate playback without requiring speakers. We have also implemented a separate MQTT bridge that turns a context name into four starting preset gains and a device command. The player receives those gains on Paho's background thread and reports playback status once per second while terminal commands remain available. ESP32 firmware and replacing presets with model predictions are future work.
+> Our project separates each song offline into drums, bass, vocals, and other instruments. The part we have implemented checks those files, loads them into memory, and plays them while letting us adjust each stem's volume. The player handles files, terminal commands, and the sound device, while a separate NumPy module handles gain conversion, smoothing, mixing, and limiting. A small gain-state object serializes writers and swaps complete arrays, letting the audio callback take a consistent snapshot without waiting for the writer lock. We have tests that simulate playback without requiring speakers. We have also implemented a separate MQTT bridge that turns a context name into four starting preset gains and a device command. The player receives those gains on Paho's background thread and reports playback status once per second while terminal commands remain available. We now also have table-driven ESP32 firmware source for a BOOT-button cycle or four direct buttons, plus five-second RSSI reports. It still needs to be built and verified on the board. Replacing presets with the residual model and adding the website remain future work.
 
 Useful follow-up explanations:
 
@@ -772,4 +790,92 @@ Useful follow-up explanations:
 - **Why load everything first?** The callback must provide the next buffer promptly, and file access can be unpredictable.
 - **Why keep the math separate?** It can be explained and tested without files or audio hardware.
 - **Why local audio and MQTT control?** WAV arrays stay on the playback computer. The working MQTT path exchanges small gain and status messages while the audio callback only processes memory.
+
+
+## 15. ESP32 firmware and hardware stages
+
+The project now contains firmware source in [esp32/mixer_node](esp32/mixer_node/README.md), created from the user's copy of ESP-IDF's station example. It targets ESP32-S3 and was checked against the installed ESP-IDF v6.1-beta1 sources and the project's resolved espressif/mqtt 1.1.0 headers.
+
+The exact board model is still the placeholder <BOARD NAME>. Pin assignments describe GPIO numbers, not physical header positions. **The firmware has not been built or flashed during this work.**
+
+### Why the firmware is split into two C files
+
+station_example_main.c keeps the original example's network initialization and Kconfig credentials. Its event handler connects/retries the station and signals when an IP has been acquired. wifi_init_sta waits for success or exhausted retries and returns that result. app_main initializes NVS, then starts mixer_node_start only on success.
+
+mixer_node.h is the connection between station startup and the new module. mixer_node.c owns the hardware and MQTT tasks, keeping button logic out of the Wi-Fi setup code.
+
+The original password-printing logs were removed. Wi-Fi success logs now clearly say WiFi connected, without disclosing credentials.
+
+### Hardware stages use configuration, not separate programs
+
+| Layout | Active table entries | What a press does |
+| --- | --- | --- |
+| CYCLE, default | BOOT GPIO0; its table entry starts from casual. | Advances workout -> focus -> karaoke -> casual, then repeats. |
+| DIRECT | GPIO4 casual, GPIO5 workout, GPIO6 focus, GPIO7 karaoke by default. | Selects that button's own mode. |
+
+The CYCLE index begins at casual before any press. The task advances it before choosing the outgoing name, so the first press publishes workout. Startup itself does not publish an initial context.
+
+Kconfig contains a Button layout choice plus pin options. CYCLE's BOOT option is deliberately fixed to GPIO0. DIRECT defaults can be changed, and startup checks for unsupported or duplicated GPIO values. Only the chosen table branch is compiled into the program.
+
+In DIRECT, each normally-open button connects its GPIO to GND. Internal pull-ups make released inputs high and pressed inputs low. CYCLE uses the board's existing BOOT pull-up and also enables the internal pull-up. Both detect falling edges. See the firmware README for the wiring table and menu paths.
+
+### From one interrupt to a retained context
+
+```mermaid
+flowchart TD
+    PIN["Active-low button: falling edge"] --> ISR["button_isr: queue pin only"]
+    ISR --> QUEUE["FreeRTOS queue: 32 pin numbers"]
+    QUEUE --> WORKER["button_task: per-pin 50 ms debounce"]
+    WORKER --> LAYOUT["CYCLE advance or DIRECT table selection"]
+    LAYOUT --> OUTBOX["publish_message: managed MQTT outbox"]
+    OUTBOX --> MQTT["MQTT task sends context/mode, QoS 1, retained"]
+    MQTT --> BRIDGE["Laptop bridge: recognized mode -> gains"]
+    BRIDGE --> PLAYER["Player GainState -> smoothing -> stereo output"]
+```
+
+The ISR must return quickly. It uses xQueueSendFromISR and may yield to wake the worker; it never calls a network API, logs, sleeps, or reads files.
+
+button_task keeps a last-accepted microsecond timestamp and a first-press flag for each table entry. It ignores further edges for the same button for 50 ms and ignores stale queued edges if the input is no longer low. Debouncing one DIRECT button does not suppress another button's independent timestamp.
+
+This is software lockout debounce. It does not establish a hardware filter or guarantee that arbitrarily short pulses will be recognized. The queue is finite, so extreme bursts can lose edges.
+
+publish_message calls esp_mqtt_client_enqueue with the topic, plain-text mode, QoS 1, retain=1, and store=true. This hands the publish packet to the managed component's task rather than waiting for socket I/O in the button task. It logs either the queued publication or an error result. A queued log is not a broker acknowledgment; MQTT_EVENT_PUBLISHED separately logs QoS acknowledgment IDs.
+
+A mode selected while the broker is disconnected can wait in the managed outbox, subject to its configured limits and expiry. After delivery, the retained context is available to a new subscriber.
+
+### Functions in mixer_node.c
+
+| Function | Role |
+| --- | --- |
+| mixer_node_start | Creates connection state, initializes MQTT from Kconfig, starts MQTT, installs buttons, and creates the RSSI task. |
+| buttons_init | Validates the active pins, creates the queue, enables input pull-ups/falling-edge interrupts, creates the worker, and attaches pin handlers. |
+| button_isr | Posts the pin and requests a scheduler yield if needed. |
+| button_task | Finds the table entry, applies per-button debounce and layout behavior, logs the press, and queues the context message. |
+| publish_message | Queues a message through managed MQTT and logs topic, payload, flags, and result. |
+| mqtt_event_handler | Tracks connection state, subscribes to device/cmd on every connection, logs acknowledgments, and logs received command fragments. |
+| status_task | Runs every five seconds, reads AP RSSI while connected, and queues device/status JSON. |
+
+These functions interact with hardware, task state, logs, queues, or MQTT; there are no standalone pure C calculation helpers in this addition.
+
+### RSSI status and incoming commands
+
+The status task uses xTaskDelayUntil for a five-second schedule and esp_wifi_sta_get_ap_info for the access point's signal strength. It formats a small JSON object such as {"rssi":-55} and queues it to device/status at QoS 0, not retained. Offline intervals are skipped. The first attempt occurs five seconds after the task starts.
+
+MQTT reconnect is enabled with a five-second interval. The MQTT_EVENT_CONNECTED handler always subscribes to device/cmd. Received topic and data buffers use explicit lengths; a long message can arrive as several fragments, and the handler logs each matching fragment safely. Messages are logged only, not executed, and they do not change the local cycle index.
+
+The existing station retry limit still applies to Wi-Fi. If startup exhausts retries, reset after fixing the network/configuration. Wi-Fi reconnection and MQTT reconnection are separate mechanisms.
+
+### Verification and remaining integration work
+
+Fourteen pytest source/configuration checks passed on December 3. They inspect layout definitions, default pins, ISR call boundaries, debounce declarations, topic flags, RSSI timing, and dependency/startup wiring. They do not compile C or exercise ESP32 hardware.
+
+Run only those checks from the repository root:
+
+```powershell
+.\.venv\Scripts\python.exe -B -m pytest tests/test_esp32_config.py -q -s -p no:cacheprovider
+```
+
+The firmware README contains build/flash commands for the user to run, layout-switch instructions, and a manual serial/Mosquitto acceptance checklist. No idf.py, CMake, compiler, build, or flash command was executed during implementation. Existing sdkconfig, build output, the dependency manifest/lockfile, and managed components were not modified.
+
+The current Python bridge handles casual, workout, and focus. It still ignores karaoke, so selecting karaoke on the board will publish the correct retained context but will not yet change the player's gains. Implementing the fixed karaoke rule from AGENTS.md is a separate Python follow-up. No model, website, or browser telemetry feature is claimed to be implemented by this firmware change.
 
