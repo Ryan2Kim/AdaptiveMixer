@@ -20,6 +20,7 @@ Updated: December 3, 2026. This guide describes the files currently in the repos
 14. [An explanation you can give aloud](#14-an-explanation-you-can-give-aloud)
 15. [ESP32 firmware and hardware stages](#15-esp32-firmware-and-hardware-stages)
 16. [Offline song features and cache](#16-offline-song-features-and-cache)
+17. [Residual model, provenance, and evaluation](#17-residual-model-provenance-and-evaluation)
 
 ## 1. What the project does
 
@@ -38,7 +39,7 @@ The code currently implements the local playback foundation:
 - Compute six offline features from prepared stems and cache numeric results per song.
 - Test these behaviors using small generated arrays, temporary WAV files, simulated audio streams, and fake MQTT clients.
 
-The server includes a preset-based MQTT bridge: it receives a context name and publishes four dB gains plus a device command. The player now subscribes to those gains in a Paho background thread while keeping terminal commands available. It also publishes song, playing, and underrun status about once per second. ESP32 firmware source now supports both hardware stages and RSSI telemetry, but has not been built or flashed during this work. The machine-learning model and browser website remain planned.
+The server includes a preset-based MQTT bridge: it receives a context name and publishes four dB gains plus a device command. The player now subscribes to those gains in a Paho background thread while keeping terminal commands available. It also publishes song, playing, and underrun status about once per second. ESP32 firmware source now supports both hardware stages and RSSI telemetry, but has not been built or flashed during this work. The offline residual-model API, baselines, and song-held-out evaluation now exist. The live MQTT bridge still uses presets; model integration, real feedback collection, and the browser website remain planned.
 
 ## 2. Work completed so far
 
@@ -54,6 +55,7 @@ The dates below follow the development records in `AI_USAGE.md`.
 | MQTT player, November 29 | Added player/mqtt_control.py and connected it to stem_player.py. Added whole-array gain replacement, nonblocking snapshots, periodic status, and tests. | Completes the context-to-local-playback software path without adding network work to the audio callback. |
 | ESP32 firmware, December 3 | Extended the user's ESP-IDF station copy with table-driven CYCLE/DIRECT buttons, retained mode publishing, command logs, RSSI telemetry, Kconfig, and wiring instructions. | Adds the hardware-side source; 14 source/config checks passed without compiling or flashing. |
 | Offline features, December 3 | Added pure numerical helpers, a cached batch extractor, synthetic-signal tests, and data/song_features.json for five local songs. | Gives future model/feedback code reusable song descriptors without processing audio in the playback callback. |
+| Residual model and evaluation, December 3 | Added GainModel, CSV source guards, training/evaluation scripts, baselines, and a separately labeled synthetic generator/demo. | Tests the offline learning path without claiming real-feedback performance or changing the live bridge. |
 | Current supporting files | The repository also contains `pytest.ini` and an empty `data/LICENSES.md`. | Test discovery is configured; the license-notes file still needs content. |
 | This guide, November 29 | Documents the current implementation, its connections, and planned extensions. | Provides a study and presentation reference. |
 
@@ -67,7 +69,7 @@ Five local song folders, `song01` through `song05`, currently exist under `stems
 | --- | --- | --- |
 | [AGENTS.md](AGENTS.md) | Records the architecture, beginner-friendly coding rules, Windows platform, audio conventions, and AI usage requirements. | Guides changes throughout the repository. It does not run during playback. |
 | [.gitignore](.gitignore) | Ignores `stems/`, `__pycache__/`, `.venv/`, `*.wav`, and `*.mp3`. | Keeps local audio, the Python environment, and compiled Python caches out of normal Git additions. |
-| [requirements.txt](requirements.txt) | Lists eight Python packages for the overall project. | Installs both libraries used now and libraries reserved for future features. |
+| [requirements.txt](requirements.txt) | Lists nine Python packages, including the explicitly used joblib dependency. | Installs both libraries used now and libraries reserved for future features. |
 | [README.txt](README.txt) | Contains the project overview, team-name placeholders, setup commands, and an initial scaffold check. | Serves as the original introduction. Several run instructions still say TODO; use this guide for current commands. |
 | [pytest.ini](pytest.ini) | Sets `pythonpath = .` and `testpaths = tests`. | Lets tests import project modules and tells pytest where to discover tests. |
 | [AI_USAGE.md](AI_USAGE.md) | Records the date, affected file, AI contribution, and a space for your own changes. | Tracks assistance with the project. Entries saying "Pending your review" should be updated when you make your own changes. |
@@ -103,6 +105,14 @@ Ignore rules do not remove files that Git already tracks. Also, ignoring `stems/
 | [data/song_features.json](data/song_features.json) | Six numeric features per prepared song; generated from five local songs, with no audio samples or training labels. |
 | [tests/test_features.py](tests/test_features.py) | Thirty-four synthetic numerical checks covering each helper, click tempo, frequency ratios, energy shares, silence, and validation. |
 | [tests/test_compute_features.py](tests/test_compute_features.py) | Nineteen temporary-file checks for mono conversion, timing validation, cache behavior, selection/force, merges, failures, and table output. |
+| [server/model.py](server/model.py) | Nine-value input vectors, fixed karaoke, residual ridge pipeline, baseline helpers, fallback behavior, and joblib persistence. |
+| [server/training.py](server/training.py) | Shared CSV schema, real/synthetic filtering, karaoke exclusion, numeric validation, warnings, and row-count summaries. |
+| [scripts/train_model.py](scripts/train_model.py) | Fits alpha=10 from eligible CSV rows and saves a model, defaulting to real feedback only. |
+| [scripts/evaluate_model.py](scripts/evaluate_model.py) | Song-held-out comparison of presets, context means, and ridge, with MAE breakdowns and a diagnostic alpha sweep. |
+| [scripts/make_synthetic_mixes.py](scripts/make_synthetic_mixes.py) | Creates a separate source=synthetic CSV from cached features using a disclosed linear rule plus noise. |
+| [data/mixes_synthetic.csv](data/mixes_synthetic.csv) | Seventy-five explicitly synthetic demo rows for the five cached songs; not real feedback and not reported results. |
+| [tests/test_model.py](tests/test_model.py) | Nineteen cases for vectors, fixed rules, fallbacks, baselines, clamping, persistence, learning, and fold/scaler isolation. |
+| [tests/test_model_scripts.py](tests/test_model_scripts.py) | Eighteen temporary-data cases for source filtering, CSV validation, generator behavior, warnings, script reports, and safe model destinations. |
 | [data/LICENSES.md](data/LICENSES.md) | Currently empty. It is a place to record audio sources and license notes; it does not currently document any permissions. |
 
 ### Folders and generated items
@@ -114,8 +124,8 @@ Ignore rules do not remove files that Git already tracks. Also, ignoring `stems/
 | `player/` | Playback code and reusable mixer calculations. |
 | `scripts/` | Standalone utilities, currently the stem checker. |
 | `tests/` | Automated tests. They are development tools, not part of normal playback. |
-| `data/` | Contains song_features.json for the five prepared songs and the empty license-notes file. Feedback/training data remains planned. |
-| `server/` | Contains the preset helpers and MQTT bridge; the residual model and browser integration remain planned. |
+| `data/` | Contains cached features and the separately labeled synthetic demo CSV. Real mixes.csv is not present. Generated .joblib models are ignored. |
+| `server/` | Contains presets, feature calculations, offline model/CSV helpers, and the MQTT bridge. Connecting the model to that bridge remains pending. |
 | `esp32/` | Contains mixer_node, the ESP-IDF 6.1-beta1 / managed-MQTT firmware project. See section 15 and its README for both hardware stages. |
 | `.venv/` | Local Python environment containing installed libraries. Generated locally and ignored by Git. |
 | `.git/` | Git's version history and repository metadata. |
@@ -464,7 +474,8 @@ The WAV files on disk never change. The adjustment exists in playback memory and
 | sounddevice | Used by stem_player.py. | Connect the callback's stereo buffers to an output device. |
 | paho-mqtt | Used by server/bridge.py and player/mqtt_control.py; requirements.txt specifies >=2,<3. | MQTT clients, callback API v2, background gain input, status output, and reconnects. |
 | SciPy | Used by server/features.py. | Welch power spectra, STFT onset analysis, FFT autocorrelation, and tempo peak selection. |
-| scikit-learn | No current application imports. | Planned small model predicting four gains. |
+| scikit-learn | Used by server/model.py and scripts/evaluate_model.py. | StandardScaler/Ridge pipeline and LeaveOneGroupOut splitting. |
+| joblib | Used by GainModel.save/load. | Persists local model objects; generated .joblib files are ignored by Git. |
 | pandas | No current application imports. | Planned tabular features and feedback data handling. |
 | Flask | No current application imports; still listed in requirements.txt from initial setup. | Legacy dependency: current AGENTS.md specifies plain HTML/CSS/JS with MQTT over WebSockets, not Flask. |
 
@@ -592,9 +603,9 @@ ESP32-S3 or website chooses casual / workout / focus / karaoke
     -> existing smoothing, mixing, limiting, and local playback
 ```
 
-The December 3 AGENTS.md updates the planned model to nine inputs: three one-hot learned contexts plus six standardized features (tempo_bpm, bass_low_share, drums_share, bass_share, vocal_share, brightness). One-hot means one context column is 1 and the others are 0. Ridge regression predicts four residual dB adjustments, which are added to the context preset. Karaoke is never learned: its planned fixed rule is drums/bass/other +3 dB and vocals -24 dB.
+The December 3 AGENTS.md updates the planned model to nine inputs: three one-hot learned contexts plus six standardized features (tempo_bpm, bass_low_share, drums_share, bass_share, vocal_share, brightness). One-hot means one context column is 1 and the others are 0. Ridge regression predicts four residual dB adjustments, which are added to the context preset. Karaoke is never learned: its fixed model-API rule is drums/bass/other +3 dB and vocals -24 dB.
 
-The six features can now be computed offline from prepared stems and are saved in data/song_features.json. The current bridge/model path does not yet load that cache: it still uses the three fixed presets and does not implement karaoke. Automatic preparation scheduling, human-approved labels in data/mixes.csv, residual-model fitting, and leave-one-song-out evaluation remain planned.
+The six features are computed offline and saved in data/song_features.json. The model API can now learn residuals from labeled rows, and the evaluation script performs leave-one-song-out comparison. The synthetic generator reads the feature cache. The live bridge does not yet load the model/cache and still uses its original three presets. Real label collection, automatic preparation scheduling, and bridge/model integration remain planned. Karaoke is fixed in the model API, but the live bridge still needs to call that rule.
 
 The current website plan is plain HTML/CSS/JS using MQTT over WebSockets, without Flask. It is intended to control playback, preparation, and feedback. Existing terminal commands adjust live targets only; they do not persist feedback or train a model.
 
@@ -766,6 +777,8 @@ Run one area at a time:
 | tests/test_esp32_config.py | 14 | Static source/config checks for ISR boundaries, table layouts, GPIO defaults, first cycle mode, debounce, publish flags, subscription placement, RSSI timing, and startup dependencies. |
 | tests/test_features.py | 34 | Each numerical helper, 90/120/140 BPM click trains, bass and brightness frequency bands, energy ratios, silence/empty input, cancellation, validation, and large/quiet signals. |
 | tests/test_compute_features.py | 19 | Stereo-to-mono WAV loading, mismatched timing, cache creation/reuse/force, selection, merges, malformed caches, failed songs, atomic replacement, and table output. |
+| tests/test_model.py | 19 | Presets, karaoke exclusion, stable vectors, threshold fallback, clamping, baselines, joblib round trips, linear-rule learning, and actual fold/scaler isolation. |
+| tests/test_model_scripts.py | 18 | CSV provenance/schema checks, explicit synthetic opt-in, separate model outputs, generator behavior, warnings, and sensitivity-table labels. |
 
 A **fixture** supplies repeatable test data. A **mock** stands in for an external dependency, such as an output stream, so a test can observe calls without using hardware. **Parametrization** runs one test function with several inputs, explaining why the case count exceeds the number of test functions.
 
@@ -773,7 +786,7 @@ The checker tests use unittest, which pytest can also discover. Mixer tests use 
 
 The full suite passed all 124 cases on November 29 after MQTT player integration. This adds 23 MQTT-player cases and 3 player integration cases to the previous 98-case suite. The callback source was also checked to remain unchanged. MQTT tests use fake clients, including an in-memory bridge-to-player route; no live broker, ESP32, or physical audio output was exercised by them.
 
-On December 3, after the offline feature work, the full suite passed all 191 cases: the previous 124, 14 firmware source/configuration cases, 34 numerical feature cases, and 19 feature-script cases. Firmware checks remain static; no C compilation, firmware flash, live MQTT, or physical audio output was performed by the suite.
+After offline feature extraction, the full suite passed 191 cases. Following the model work on December 3, all 228 cases passed, including 19 model cases and 18 model-script cases. Firmware checks remain static; no C compilation, firmware flash, live MQTT, or physical audio output was performed by the suite.
 
 Simulated tests confirm the expected code behavior. They do not prove that a particular physical device, driver, or machine will play without glitches. Physical audio output was not verified as part of these implementation checks.
 
@@ -798,13 +811,15 @@ Simulated tests confirm the expected code behavior. They do not prove that a par
 | The bridge or player keeps retrying | Check that Mosquitto is running on the selected host, port 1883. The player's audio and typed controls remain usable while its background client retries. |
 | The bridge ignores a context message | Send the lowercase plain text casual, workout, or focus, rather than JSON or a gain dictionary, to context/mode. |
 | No feedback page exists | The HTML/CSS/JS website and feedback persistence remain planned. |
-| Firmware publishes karaoke but audio stays unchanged | The current Python bridge still ignores karaoke. Its fixed karaoke gain rule is a separate follow-up. |
+| Firmware publishes karaoke but audio stays unchanged | The model API now has the fixed karaoke rule, but the current bridge still ignores karaoke until it is integrated. |
+| Training reports no eligible rows | Collect real feedback in data/mixes.csv; synthetic rows require explicit --allow-synthetic and are not reportable results. |
+| Ridge matches presets during evaluation | Check fold training counts: fewer than 10 eligible training rows forces the ridge preset fallback within that fold. |
 
-Additional current limits: there is no playlist, seek, pause, feedback persistence, automatic Demucs preparation workflow, or trained model. Feature extraction exists as an offline script; its cache is not yet used by the bridge/model path. Firmware source exists but has not been compiled or tested on a board during this change. The bridge uses fixed presets rather than a learned model. The local license-notes file is empty, and the README still has setup-era placeholders.
+Additional current limits: there is no playlist, seek, pause, real-feedback collection, automatic Demucs preparation workflow, or real-feedback-trained model. Offline feature/model scripts exist, but the live bridge does not yet use them. Firmware source exists but has not been compiled or tested on a board during this change. The bridge uses fixed presets rather than a learned model. The local license-notes file is empty, and the README still has setup-era placeholders.
 
 ## 14. An explanation you can give aloud
 
-> Our project separates each song offline into drums, bass, vocals, and other instruments. The part we have implemented checks those files, loads them into memory, and plays them while letting us adjust each stem's volume. The player handles files, terminal commands, and the sound device, while a separate NumPy module handles gain conversion, smoothing, mixing, and limiting. A small gain-state object serializes writers and swaps complete arrays, letting the audio callback take a consistent snapshot without waiting for the writer lock. We have tests that simulate playback without requiring speakers. We have also implemented a separate MQTT bridge that turns a context name into four starting preset gains and a device command. The player receives those gains on Paho's background thread and reports playback status once per second while terminal commands remain available. We now also have table-driven ESP32 firmware source for a BOOT-button cycle or four direct buttons, plus five-second RSSI reports. It still needs to be built and verified on the board. We can also compute and cache six song descriptors offline using NumPy and SciPy, so that work stays out of the audio callback. Connecting those features to the residual model and adding the website remain future work.
+> Our project separates each song offline into drums, bass, vocals, and other instruments. The part we have implemented checks those files, loads them into memory, and plays them while letting us adjust each stem's volume. The player handles files, terminal commands, and the sound device, while a separate NumPy module handles gain conversion, smoothing, mixing, and limiting. A small gain-state object serializes writers and swaps complete arrays, letting the audio callback take a consistent snapshot without waiting for the writer lock. We have tests that simulate playback without requiring speakers. We have also implemented a separate MQTT bridge that turns a context name into four starting preset gains and a device command. The player receives those gains on Paho's background thread and reports playback status once per second while terminal commands remain available. We now also have table-driven ESP32 firmware source for a BOOT-button cycle or four direct buttons, plus five-second RSSI reports. It still needs to be built and verified on the board. We can also compute and cache six song descriptors offline using NumPy and SciPy, so that work stays out of the audio callback. We also have an offline ridge residual model, preset/context-mean comparisons, and song-held-out evaluation with a fresh scaler in every fold. Only synthetic demo labels exist so far; connecting the trained model to the live bridge, collecting real labels, and adding the website remain future work.
 
 Useful follow-up explanations:
 
@@ -903,7 +918,7 @@ Run only those checks from the repository root:
 
 The firmware README contains build/flash commands for the user to run, layout-switch instructions, and a manual serial/Mosquitto acceptance checklist. No idf.py, CMake, compiler, build, or flash command was executed during implementation. Existing sdkconfig, build output, the dependency manifest/lockfile, and managed components were not modified.
 
-The current Python bridge handles casual, workout, and focus. It still ignores karaoke, so selecting karaoke on the board will publish the correct retained context but will not yet change the player's gains. Implementing the fixed karaoke rule from AGENTS.md is a separate Python follow-up. No model, website, or browser telemetry feature is claimed to be implemented by this firmware change.
+The current Python bridge handles casual, workout, and focus. It still ignores karaoke, so selecting karaoke on the board will publish the correct retained context but will not yet change the player's gains. The model API now implements the fixed karaoke rule, but connecting that rule to the live bridge is a separate Python follow-up. No model, website, or browser telemetry feature is claimed to be implemented by this firmware change.
 
 
 ## 16. Offline song features and cache
@@ -1021,5 +1036,165 @@ The script processed song01 through song05 on December 3 and saved five real-son
 
 tests/test_features.py has 34 cases, including 60 Hz versus 1 kHz bass, 90/120/140 BPM clicks at 22.05/44.1/48 kHz, the 4/7 energy ratio, high/low brightness, silence, cancellation, and validators. tests/test_compute_features.py has 19 cases for temporary WAV loading, timing checks, cache selection/force, merging, error handling, and atomic writes.
 
-Synthetic signals stay in memory or temporary test folders. They are not inserted into the real cache or a training CSV. The actual cache is still not connected to ridge-model training or prediction; that remains a separate integration step.
+Synthetic signals stay in memory or temporary test folders. They are not inserted into the real cache or a training CSV. The cache now feeds the synthetic-label demonstration, while training accepts the six feature columns saved with each labeled row. The live bridge still does not look up these features or call GainModel; that deployment connection remains separate.
 
+
+## 17. Residual model, provenance, and evaluation
+
+The new offline learning code is [server/model.py](server/model.py). It has no MQTT or audio processing. It accepts numerical labeled rows, predicts four dB gains, and can save/load a local joblib model.
+
+The live bridge still calls its original preset helper. Adding this offline module does not automatically change playback, enable the bridge's karaoke handling, collect labels, or subscribe to model/retrain.
+
+### What the model learns
+
+The model predicts a correction to a preset:
+
+```text
+training target = chosen gains - context preset
+prediction = clamp(context preset + predicted correction, -24, +12)
+```
+
+For example, workout's bass preset is +6 dB. If a user approves +4 dB bass, that training target is -2 dB. A future predicted correction of -1 dB would produce +5 dB bass.
+
+This makes the preset the starting behavior and a useful fallback when there is too little feedback. Outputs always follow drums_db, bass_db, vocals_db, other_db order.
+
+FEATURES is the six-feature tuple already used by extraction. CONTEXTS is exactly casual, workout, focus. make_vector(context, features) produces:
+
+| Positions | Values |
+| --- | --- |
+| 0, 1, 2 | casual, workout, focus one-hot indicators |
+| 3 | tempo_bpm |
+| 4 | bass_low_share |
+| 5 | drums_share |
+| 6 | bass_share |
+| 7 | vocal_share |
+| 8 | brightness |
+
+It does not depend on dictionary insertion order. Unknown contexts or missing/nonfinite feature values raise ValueError. Karaoke has no learned vector.
+
+### Pipeline, row count, and fixed rules
+
+GainModel.fit(rows) accepts flat dictionaries containing context, six feature fields, and four chosen gain fields. It excludes karaoke before looking at its labels. It fits:
+
+```text
+nine raw values -> StandardScaler -> Ridge(alpha=10) -> four residual dB values
+```
+
+StandardScaler learns a mean and scale for each of the nine columns, including one-hot columns. It prevents tempo's numerical units from dominating smaller fractional features. Ridge fits four linear output corrections with L2 regularization; alpha=10 is the primary, predeclared setting.
+
+n_rows counts eligible learned-context rows, excluding karaoke. training_sources records provenance supplied with those rows. fit returns the model itself. Nonempty fits create a pipeline even with a small dataset, but predict deliberately returns the preset when n_rows < 10 or no pipeline has been fitted.
+
+Karaoke always returns drums +3, bass +3, vocals -24, other +3 dB. It bypasses features, the pipeline, and residual addition. It is excluded from fitting, row-count thresholds, baselines' learned means, and evaluation.
+
+Prediction adds the learned residual to the preset and clamps all four outputs to [-24, 12]. An unseen learned context in a training fold can still use its preset plus the model's feature correction; the minimum-ten rule is a total-row threshold, not a per-context threshold.
+
+### Functions and methods in server/model.py
+
+| Name | Role |
+| --- | --- |
+| finite_number | Accept a finite number or numeric CSV string; reject booleans, NaN, infinity, and malformed values. |
+| preset_gains | Copy an existing server/presets.py preset, or return the fixed karaoke rule. |
+| make_vector | Build the stable nine-value input. |
+| chosen_gains | Read four chosen labels in the fixed stem order. |
+| learned_rows | Remove karaoke and reject unknown learned contexts. |
+| add_residual | Add a four-value correction and clamp the final gains. |
+| presets_only | First baseline: return the preset without learning. |
+| context_mean_residuals | Fit one average training residual per context; absent contexts get zero corrections. |
+| mean_residual_gains | Second baseline: add that context's average residual to the preset and clamp. |
+| GainModel.__init__ | Set the default alpha, empty pipeline, zero rows, and source metadata. |
+| GainModel.fit / predict | Learn residuals and apply the fixed/fallback/learned prediction rules. |
+| GainModel.save / load | Persist/restore a locally generated GainModel using joblib. |
+
+The context-mean baseline can learn a general preference such as "reduce workout bass by 1 dB" but ignores song features. Ridge must improve beyond both preset-only behavior and this simpler learned comparison to demonstrate useful feature-based learning.
+
+save() and GainModel.load() default to data/model.joblib. Saved state includes the fitted scaler, ridge coefficients, n_rows, alpha, and training_sources. Load only trusted locally generated joblib files. All .joblib files are ignored by Git, and joblib is now an explicit dependency.
+
+### Training CSV and provenance checks
+
+[server/training.py](server/training.py) centralizes the CSV rules used by training and evaluation. The header is:
+
+```text
+timestamp,song_id,context,tempo_bpm,bass_low_share,drums_share,bass_share,vocal_share,brightness,drums_db,bass_db,vocals_db,other_db,source
+```
+
+The numerical columns contain features and dB labels; timestamp, song_id, context, and source are metadata. No audio is stored.
+
+load_rows reads a CSV, validates its schema, normalizes metadata, parses finite values, and returns selected rows plus excluded counts. It requires nonempty song IDs and in-range chosen labels. Out-of-range labels are rejected rather than silently altering the ground truth.
+
+Only source=real rows are selected by default. source=synthetic rows are skipped unless --allow-synthetic is explicitly provided. With that flag, real and synthetic rows may both be included, and a prominent warning says the result is for development only. Unknown source tags are errors. Karaoke is always excluded.
+
+warn_synthetic prints that warning; print_counts reports selected rows, independent song count, excluded rows, and row counts per learned context and song.
+
+The numerical model API itself does not decide whether supplied rows are genuine feedback. The CLI loader is the provenance boundary. Tests sometimes simulate source=real tags in temporary files to exercise filtering; those fixtures are not actual human feedback and are never copied into data/mixes.csv.
+
+### Training and persistence script
+
+[scripts/train_model.py](scripts/train_model.py) defaults to data/mixes.csv, loads eligible rows, prints counts, fits alpha=10, and saves the model. --csv selects another input and --output selects a destination.
+
+Real-only training defaults to data/model.joblib. If synthetic rows are included and no output is specified, it instead saves data/model_synthetic.joblib. Source metadata is retained in the object. Empty selections fail without saving, and fewer than ten rows produce a clear preset-fallback message.
+
+There is currently no real data/mixes.csv and no real data/model.joblib in this workspace. These commands are ready for after approved real feedback has been collected:
+
+```powershell
+.\.venv\Scripts\python.exe scripts/evaluate_model.py
+.\.venv\Scripts\python.exe scripts/train_model.py
+```
+
+### Song-held-out evaluation and leakage prevention
+
+[scripts/evaluate_model.py](scripts/evaluate_model.py) uses LeaveOneGroupOut grouped by song_id. All feedback rows for a song, across contexts and repeated labels, are held out together.
+
+For each fold:
+
+1. Select training rows from other songs.
+2. Construct a fresh GainModel and fit both StandardScaler and Ridge only on those training rows.
+3. Compute context-mean residuals only from those same training rows.
+4. Predict the held-out rows with presets, context means, and ridge.
+5. Keep training/test row indices and song IDs for an inspectable fold audit.
+
+Extracting each song's raw features before splitting is allowed: extraction does not learn from labels. Learning a scaler from every song before splitting would leak held-out distribution information; this implementation fits it inside the pipeline for each fold.
+
+The ten-row fallback applies separately to each fold. A full dataset of ten rows can therefore produce nine-row training folds in which ridge correctly behaves like the presets baseline. The report prints the number of such folds.
+
+evaluate_rows returns truth, aligned held-out predictions, per-method scores, and fold audits. score_predictions computes absolute dB errors overall, within each learned context, and for each output. print_report displays these measures and fold counts. Missing contexts show n/a.
+
+Overall MAE is row-weighted: it averages all four output errors across all selected held-out rows. Songs with more feedback rows contribute more. The report also states the number of songs and rows so the sample size is clear.
+
+The alpha sweep uses 0.1, 1, 10, and 100 and is explicitly labeled **sensitivity only, not for choosing**. It does not choose a winning alpha or save a different model. The primary comparison and normal training remain alpha=10. Evaluation does not overwrite a saved model.
+
+### Synthetic generator and disclosed hidden rule
+
+[scripts/make_synthetic_mixes.py](scripts/make_synthetic_mixes.py) reads the numerical feature cache and writes data/mixes_synthetic.csv, never the real feedback destination.
+
+hidden_residual defines these demo corrections:
+
+```text
+drums:  2 * (drums_share - 0.25)
+bass:  -4 * bass_low_share
+vocals: (120 - tempo_bpm) / 20
+other:  3 * brightness
+```
+
+Slower tempo lifts vocals; a 60 BPM song gets +3 dB before noise. A higher low-bass fraction reduces the bass adjustment. The selected context preset is added, independent Gaussian noise is applied, and chosen gains are clamped.
+
+make_rows generates learned-context rows only. Defaults are five repeats per song/context, seed 250, and noise standard deviation 0.5 dB. The script supplies a UTC timestamp. All rows are explicitly source=synthetic even though feature descriptions came from actual songs, because the feedback labels were invented.
+
+The five-song cache produces 75 rows: 25 per context and 15 per song. Repeats do not create more independent songs; cross-validation still has five song groups.
+
+A development-only workflow is:
+
+```powershell
+.\.venv\Scripts\python.exe scripts/make_synthetic_mixes.py
+.\.venv\Scripts\python.exe scripts/train_model.py --csv data/mixes_synthetic.csv --allow-synthetic
+.\.venv\Scripts\python.exe scripts/evaluate_model.py --csv data/mixes_synthetic.csv --allow-synthetic
+```
+
+That workflow was run on December 3. It created the separately labeled CSV and an ignored synthetic model, and printed prominent warnings. Its MAE values are not real project performance and must not be used as reported results. The real CSV/model paths were not created or overwritten.
+
+### Verification and remaining connection
+
+tests/test_model.py has 19 cases, including the requested fallback, karaoke, bounds, vector order, linear-rule generalization, and no-song-leakage checks. It also inspects each fitted scaler's actual training statistics and tests baselines/joblib persistence.
+
+tests/test_model_scripts.py has 18 temporary-file cases for filtering, malformed CSV data, explicit synthetic inclusion, safe output paths, count/report formatting, sensitivity labeling, and synthetic generation. All 228 project tests passed.
+
+The next integration is to collect real approved labels, train/evaluate on them, and have the live bridge load the model and song features. The offline model's karaoke rule exists now, but the live bridge still calls its three-mode preset helper. No MQTT subscription, label command, website, model/retrain handler, or live prediction wiring was added by this task.

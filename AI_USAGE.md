@@ -54,3 +54,16 @@
 | 2026-12-03 | data/song_features.json | Generated six finite numeric features for each of five local real-song stem folders; saved no audio or training labels. | Pending your review. |
 | 2026-12-03 | PROJECT_DOCUMENTATION.md | Updated file roles, SciPy use, run commands, cache/model integration status, 191-test results, and a full feature-formula/helper walkthrough. | Pending your review. |
 | 2026-12-03 | AI_USAGE.md | Recorded all seven files assisted during offline feature extraction. | Pending your review. |
+| 2026-12-03 | server/model.py | Added nine-value vectors, residual StandardScaler/Ridge prediction, fixed karaoke, row-count fallback, baseline helpers, and joblib persistence. | Pending your review. |
+| 2026-12-03 | server/training.py | Added the shared CSV schema, real-only default filtering, explicit synthetic inclusion, karaoke exclusion, numeric validation, warnings, and context/song counts. | Pending your review. |
+| 2026-12-03 | scripts/train_model.py | Added alpha=10 offline training, eligible-row summaries, and separate default paths for real and synthetic model artifacts. | Pending your review. |
+| 2026-12-03 | scripts/evaluate_model.py | Added LeaveOneGroupOut comparison of presets, context means, and ridge, fold-local scaling, MAE breakdowns, fold audits, and a sensitivity-only alpha sweep. | Pending your review. |
+| 2026-12-03 | scripts/make_synthetic_mixes.py | Added a disclosed linear-rule-plus-noise generator that labels all rows synthetic and protects the real feedback CSV. | Pending your review. |
+| 2026-12-03 | tests/test_model.py | Added 19 cases covering fallbacks, fixed karaoke, clamping, vector order, baselines, persistence, synthetic learning, and actual training/scaler isolation. | Pending your review. |
+| 2026-12-03 | tests/test_model_scripts.py | Added 18 temporary-data cases for provenance, CSV validation, CLI outputs, safe destinations, generator behavior, and non-tuning sweep labels. | Pending your review. |
+| 2026-12-03 | data/mixes_synthetic.csv | Generated 75 explicitly synthetic demo labels for five cached songs; not real feedback and not reported project results. | Pending your review. |
+| 2026-12-03 | data/model_synthetic.joblib | Generated a local synthetic-only demo model with n_rows=75; ignored by Git and not a real-feedback model. | Pending your review. |
+| 2026-12-03 | requirements.txt | Declared joblib as a direct dependency used by model persistence. | Pending your review. |
+| 2026-12-03 | .gitignore | Added *.joblib so generated model artifacts are excluded from normal Git additions. | Pending your review. |
+| 2026-12-03 | PROJECT_DOCUMENTATION.md | Updated the implementation status and added the complete residual-model, provenance, baseline, validation, CLI, and synthetic-demo walkthrough. | Pending your review. |
+| 2026-12-03 | AI_USAGE.md | Recorded all thirteen files assisted during the offline model work. | Pending your review. |
