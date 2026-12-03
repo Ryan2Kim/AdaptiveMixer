@@ -59,6 +59,31 @@ WebSockets, no Flask) shows and controls everything.
   "Button layout" with CYCLE (one button, default) and DIRECT (four buttons). Moving
   from stage 1 to stage 2 must be a menuconfig change plus wiring, never a rewrite.
 
+  # Feature definitions (computed from the four stem WAVs; mono = mean of left and right)
+- drums_share, bass_share, vocal_share: each stem's mean-square energy divided by the
+  sum of the four stems' mean-square energies (0 to 1).
+- bass_low_share: fraction of the bass stem's power spectrum (scipy.signal.welch,
+  nperseg=4096) below 100 Hz.
+- brightness: fraction of the summed mix's power spectrum above 4 kHz.
+- tempo_bpm: from the drums stem. Onset envelope = positive spectral flux (STFT
+  n_fft=1024, hop=512). Autocorrelation of the mean-removed envelope. Strongest peak
+  with period between 60/180 s and 60/70 s (70 to 180 BPM); when peaks are close in
+  strength prefer the shortest period. Silent or too-short audio returns 0.
+- Features are saved in data/song_features.json as {"song01": {"tempo_bpm": ...}}.
+- Silence must never crash: return 0.0 for every feature. All values finite floats.
+
+# Training data (data/mixes.csv)
+columns: timestamp, song_id, context, tempo_bpm, bass_low_share, drums_share, bass_share,
+vocal_share, brightness, drums_db, bass_db, vocals_db, other_db, source
+source is "real" (from the label command or website) or "synthetic" (test data only).
+Reported results use source == real only. The file holds numbers only, no audio.
+
+# Label flow
+- The player command "label" publishes feedback/label: {"song":"song01","gains":
+  {"drums_db":..,"bass_db":..,"vocals_db":..,"other_db":..}}. The bridge appends one row
+  using its last known context and the song's saved features. The website will send the
+  same message later. Karaoke is never labeled or learned.
+
 # Rules
 - Native Windows 11, PowerShell, VS Code. No WSL. Use pathlib. Python 3.11+.
 - Beginner-readable code with comments. Propose a short plan before writing code.

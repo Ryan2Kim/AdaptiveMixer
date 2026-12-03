@@ -19,6 +19,7 @@ Updated: December 3, 2026. This guide describes the files currently in the repos
 13. [Current limits and troubleshooting](#13-current-limits-and-troubleshooting)
 14. [An explanation you can give aloud](#14-an-explanation-you-can-give-aloud)
 15. [ESP32 firmware and hardware stages](#15-esp32-firmware-and-hardware-stages)
+16. [Offline song features and cache](#16-offline-song-features-and-cache)
 
 ## 1. What the project does
 
@@ -34,6 +35,7 @@ The code currently implements the local playback foundation:
 - Combine the four stereo stems and limit the output amplitude.
 - Play a song and accept volume commands in a Windows terminal.
 - Translate MQTT context messages into validated starting presets and device commands.
+- Compute six offline features from prepared stems and cache numeric results per song.
 - Test these behaviors using small generated arrays, temporary WAV files, simulated audio streams, and fake MQTT clients.
 
 The server includes a preset-based MQTT bridge: it receives a context name and publishes four dB gains plus a device command. The player now subscribes to those gains in a Paho background thread while keeping terminal commands available. It also publishes song, playing, and underrun status about once per second. ESP32 firmware source now supports both hardware stages and RSSI telemetry, but has not been built or flashed during this work. The machine-learning model and browser website remain planned.
@@ -51,6 +53,7 @@ The dates below follow the development records in `AI_USAGE.md`.
 | MQTT presets and bridge, November 29 | Added server/presets.py, server/bridge.py, and their tests. Recorded the confirmed preset table in AGENTS.md and required Paho 2.x. | Adds the first context-to-gains network component while keeping playback integration explicit as future work. |
 | MQTT player, November 29 | Added player/mqtt_control.py and connected it to stem_player.py. Added whole-array gain replacement, nonblocking snapshots, periodic status, and tests. | Completes the context-to-local-playback software path without adding network work to the audio callback. |
 | ESP32 firmware, December 3 | Extended the user's ESP-IDF station copy with table-driven CYCLE/DIRECT buttons, retained mode publishing, command logs, RSSI telemetry, Kconfig, and wiring instructions. | Adds the hardware-side source; 14 source/config checks passed without compiling or flashing. |
+| Offline features, December 3 | Added pure numerical helpers, a cached batch extractor, synthetic-signal tests, and data/song_features.json for five local songs. | Gives future model/feedback code reusable song descriptors without processing audio in the playback callback. |
 | Current supporting files | The repository also contains `pytest.ini` and an empty `data/LICENSES.md`. | Test discovery is configured; the license-notes file still needs content. |
 | This guide, November 29 | Documents the current implementation, its connections, and planned extensions. | Provides a study and presentation reference. |
 
@@ -95,6 +98,11 @@ Ignore rules do not remove files that Git already tracks. Also, ignoring `stems/
 | [esp32/mixer_node/main/Kconfig.projbuild](esp32/mixer_node/main/Kconfig.projbuild) | Wi-Fi options plus broker URI, CYCLE/DIRECT choice, and GPIO options. |
 | [esp32/mixer_node/main/CMakeLists.txt](esp32/mixer_node/main/CMakeLists.txt) | Registers both sources and their explicit ESP-IDF / managed-MQTT dependencies. |
 | [tests/test_esp32_config.py](tests/test_esp32_config.py) | Fourteen source/configuration checks; never compiles or flashes firmware. |
+| [server/features.py](server/features.py) | Pure NumPy/SciPy tempo, spectral fractions, and mean-square energy shares, with a standalone helper for each feature. |
+| [scripts/compute_features.py](scripts/compute_features.py) | Reads matching WAV files, averages channels, extracts features, prints a table, and atomically merges the JSON cache. |
+| [data/song_features.json](data/song_features.json) | Six numeric features per prepared song; generated from five local songs, with no audio samples or training labels. |
+| [tests/test_features.py](tests/test_features.py) | Thirty-four synthetic numerical checks covering each helper, click tempo, frequency ratios, energy shares, silence, and validation. |
+| [tests/test_compute_features.py](tests/test_compute_features.py) | Nineteen temporary-file checks for mono conversion, timing validation, cache behavior, selection/force, merges, failures, and table output. |
 | [data/LICENSES.md](data/LICENSES.md) | Currently empty. It is a place to record audio sources and license notes; it does not currently document any permissions. |
 
 ### Folders and generated items
@@ -106,7 +114,7 @@ Ignore rules do not remove files that Git already tracks. Also, ignoring `stems/
 | `player/` | Playback code and reusable mixer calculations. |
 | `scripts/` | Standalone utilities, currently the stem checker. |
 | `tests/` | Automated tests. They are development tools, not part of normal playback. |
-| `data/` | Reserved for features and feedback data; currently includes the empty license-notes file. |
+| `data/` | Contains song_features.json for the five prepared songs and the empty license-notes file. Feedback/training data remains planned. |
 | `server/` | Contains the preset helpers and MQTT bridge; the residual model and browser integration remain planned. |
 | `esp32/` | Contains mixer_node, the ESP-IDF 6.1-beta1 / managed-MQTT firmware project. See section 15 and its README for both hardware stages. |
 | `.venv/` | Local Python environment containing installed libraries. Generated locally and ignored by Git. |
@@ -451,11 +459,11 @@ The WAV files on disk never change. The adjustment exists in playback memory and
 
 | Library | Current use | Role in the overall project |
 | --- | --- | --- |
-| NumPy | Used by mixer.py and stem_player.py. | Audio arrays, gain calculations, and combining stems. |
-| soundfile | Used by the checker, player, and tests. | Read WAV metadata, load samples, and write tiny temporary test files. |
+| NumPy | Used by the mixer, player, feature module, and feature script. | Audio arrays, gain calculations, mono conversion, energy ratios, and spectral analysis. |
+| soundfile | Used by the checker, player, offline feature script, and tests. | Read WAV metadata/samples and write tiny temporary test files. |
 | sounddevice | Used by stem_player.py. | Connect the callback's stereo buffers to an output device. |
 | paho-mqtt | Used by server/bridge.py and player/mqtt_control.py; requirements.txt specifies >=2,<3. | MQTT clients, callback API v2, background gain input, status output, and reconnects. |
-| SciPy | No current application imports. | Available for future signal-processing work; no particular feature is implemented with it yet. |
+| SciPy | Used by server/features.py. | Welch power spectra, STFT onset analysis, FFT autocorrelation, and tempo peak selection. |
 | scikit-learn | No current application imports. | Planned small model predicting four gains. |
 | pandas | No current application imports. | Planned tabular features and feedback data handling. |
 | Flask | No current application imports; still listed in requirements.txt from initial setup. | Legacy dependency: current AGENTS.md specifies plain HTML/CSS/JS with MQTT over WebSockets, not Flask. |
@@ -586,7 +594,7 @@ ESP32-S3 or website chooses casual / workout / focus / karaoke
 
 The December 3 AGENTS.md updates the planned model to nine inputs: three one-hot learned contexts plus six standardized features (tempo_bpm, bass_low_share, drums_share, bass_share, vocal_share, brightness). One-hot means one context column is 1 and the others are 0. Ridge regression predicts four residual dB adjustments, which are added to the context preset. Karaoke is never learned: its planned fixed rule is drums/bass/other +3 dB and vocals -24 dB.
 
-Those features are intended to be computed from stems once during preparation and stored in data/song_features.json. Human-approved labels are intended for data/mixes.csv, with leave-one-song-out evaluation. These feature/model/data workflows are specifications, not implemented functionality in the current files. The bridge still uses the three fixed starting presets and does not yet implement karaoke.
+The six features can now be computed offline from prepared stems and are saved in data/song_features.json. The current bridge/model path does not yet load that cache: it still uses the three fixed presets and does not implement karaoke. Automatic preparation scheduling, human-approved labels in data/mixes.csv, residual-model fitting, and leave-one-song-out evaluation remain planned.
 
 The current website plan is plain HTML/CSS/JS using MQTT over WebSockets, without Flask. It is intended to control playback, preparation, and feedback. Existing terminal commands adjust live targets only; they do not persist feedback or train a model.
 
@@ -636,6 +644,22 @@ song01 | 44100 Hz | 239.752 s | OK
 ```
 
 On November 29, the metadata checker reported OK for all five existing song folders. This validates their metadata, not sound quality or device playback.
+
+### Compute and cache offline song features
+
+After preparing matching stems, run from the project root:
+
+```powershell
+.\.venv\Scripts\python.exe scripts/compute_features.py
+.\.venv\Scripts\python.exe scripts/compute_features.py --song song01
+.\.venv\Scripts\python.exe scripts/compute_features.py --song song01 --force
+```
+
+The first command handles every song folder. --song selects one folder name. Valid cached records are reused without rereading WAVs; --force recomputes them. Use --force after replacing or re-separating audio because the cache does not fingerprint the WAV files.
+
+Output is a table with song, tempo, bass_low, drums, bass, vocal, and brightness. Displayed numbers use four decimal places; data/song_features.json keeps the full float values. Existing unrelated song records are preserved.
+
+On December 3, extraction succeeded for song01 through song05 and created five real-song records. Those values are descriptors, not training labels or verified tempo ground truth. See section 16 for formulas and failure behavior.
 
 ### List output devices
 
@@ -740,6 +764,8 @@ Run one area at a time:
 | tests/test_presets.py | 29 | Exact preset values, unknown modes, independent copies, clamping without mutation, missing fields, invalid values, extra fields, and large integers. |
 | tests/test_bridge.py | 22 | Valid and malformed messages, both published topics, v2 callbacks, subscription restoration, retry configuration, connection and publish errors, and cleanup. |
 | tests/test_esp32_config.py | 14 | Static source/config checks for ISR boundaries, table layouts, GPIO defaults, first cycle mode, debounce, publish flags, subscription placement, RSSI timing, and startup dependencies. |
+| tests/test_features.py | 34 | Each numerical helper, 90/120/140 BPM click trains, bass and brightness frequency bands, energy ratios, silence/empty input, cancellation, validation, and large/quiet signals. |
+| tests/test_compute_features.py | 19 | Stereo-to-mono WAV loading, mismatched timing, cache creation/reuse/force, selection, merges, malformed caches, failed songs, atomic replacement, and table output. |
 
 A **fixture** supplies repeatable test data. A **mock** stands in for an external dependency, such as an output stream, so a test can observe calls without using hardware. **Parametrization** runs one test function with several inputs, explaining why the case count exceeds the number of test functions.
 
@@ -747,7 +773,7 @@ The checker tests use unittest, which pytest can also discover. Mixer tests use 
 
 The full suite passed all 124 cases on November 29 after MQTT player integration. This adds 23 MQTT-player cases and 3 player integration cases to the previous 98-case suite. The callback source was also checked to remain unchanged. MQTT tests use fake clients, including an in-memory bridge-to-player route; no live broker, ESP32, or physical audio output was exercised by them.
 
-On December 3, the 14 firmware source/configuration checks passed. The previous 124-case Python suite was not rerun for this C-only feature; Python application code was not changed. Static checks do not validate C compilation, MQTT over real Wi-Fi, debounce on electrical signals, or physical pins.
+On December 3, after the offline feature work, the full suite passed all 191 cases: the previous 124, 14 firmware source/configuration cases, 34 numerical feature cases, and 19 feature-script cases. Firmware checks remain static; no C compilation, firmware flash, live MQTT, or physical audio output was performed by the suite.
 
 Simulated tests confirm the expected code behavior. They do not prove that a particular physical device, driver, or machine will play without glitches. Physical audio output was not verified as part of these implementation checks.
 
@@ -774,11 +800,11 @@ Simulated tests confirm the expected code behavior. They do not prove that a par
 | No feedback page exists | The HTML/CSS/JS website and feedback persistence remain planned. |
 | Firmware publishes karaoke but audio stays unchanged | The current Python bridge still ignores karaoke. Its fixed karaoke gain rule is a separate follow-up. |
 
-Additional current limits: there is no playlist, seek, pause, feedback persistence, automatic feature extraction, or trained model. Firmware source exists but has not been compiled or tested on a board during this change. The bridge uses fixed presets rather than a learned model. The local license-notes file is empty, and the README still has setup-era placeholders.
+Additional current limits: there is no playlist, seek, pause, feedback persistence, automatic Demucs preparation workflow, or trained model. Feature extraction exists as an offline script; its cache is not yet used by the bridge/model path. Firmware source exists but has not been compiled or tested on a board during this change. The bridge uses fixed presets rather than a learned model. The local license-notes file is empty, and the README still has setup-era placeholders.
 
 ## 14. An explanation you can give aloud
 
-> Our project separates each song offline into drums, bass, vocals, and other instruments. The part we have implemented checks those files, loads them into memory, and plays them while letting us adjust each stem's volume. The player handles files, terminal commands, and the sound device, while a separate NumPy module handles gain conversion, smoothing, mixing, and limiting. A small gain-state object serializes writers and swaps complete arrays, letting the audio callback take a consistent snapshot without waiting for the writer lock. We have tests that simulate playback without requiring speakers. We have also implemented a separate MQTT bridge that turns a context name into four starting preset gains and a device command. The player receives those gains on Paho's background thread and reports playback status once per second while terminal commands remain available. We now also have table-driven ESP32 firmware source for a BOOT-button cycle or four direct buttons, plus five-second RSSI reports. It still needs to be built and verified on the board. Replacing presets with the residual model and adding the website remain future work.
+> Our project separates each song offline into drums, bass, vocals, and other instruments. The part we have implemented checks those files, loads them into memory, and plays them while letting us adjust each stem's volume. The player handles files, terminal commands, and the sound device, while a separate NumPy module handles gain conversion, smoothing, mixing, and limiting. A small gain-state object serializes writers and swaps complete arrays, letting the audio callback take a consistent snapshot without waiting for the writer lock. We have tests that simulate playback without requiring speakers. We have also implemented a separate MQTT bridge that turns a context name into four starting preset gains and a device command. The player receives those gains on Paho's background thread and reports playback status once per second while terminal commands remain available. We now also have table-driven ESP32 firmware source for a BOOT-button cycle or four direct buttons, plus five-second RSSI reports. It still needs to be built and verified on the board. We can also compute and cache six song descriptors offline using NumPy and SciPy, so that work stays out of the audio callback. Connecting those features to the residual model and adding the website remain future work.
 
 Useful follow-up explanations:
 
@@ -878,4 +904,122 @@ Run only those checks from the repository root:
 The firmware README contains build/flash commands for the user to run, layout-switch instructions, and a manual serial/Mosquitto acceptance checklist. No idf.py, CMake, compiler, build, or flash command was executed during implementation. Existing sdkconfig, build output, the dependency manifest/lockfile, and managed components were not modified.
 
 The current Python bridge handles casual, workout, and focus. It still ignores karaoke, so selecting karaoke on the board will publish the correct retained context but will not yet change the player's gains. Implementing the fixed karaoke rule from AGENTS.md is a separate Python follow-up. No model, website, or browser telemetry feature is claimed to be implemented by this firmware change.
+
+
+## 16. Offline song features and cache
+
+The new calculation module is [server/features.py](server/features.py). The file-reading entry point is [scripts/compute_features.py](scripts/compute_features.py). Results are stored in [data/song_features.json](data/song_features.json).
+
+Features are computed before playback, not in the audio callback. The numerical module imports only NumPy and SciPy: it does not read files, use soundfile/sounddevice, open a device, or connect to MQTT. The script owns the file and console work.
+
+### Input and output
+
+compute_features(stems, sample_rate) accepts four finite, equally long, one-dimensional arrays in the order drums, bass, vocals, other. Its output has exactly these six keys, each containing an ordinary finite Python float:
+
+```json
+{
+  "tempo_bpm": 120.0,
+  "bass_low_share": 0.85,
+  "drums_share": 0.25,
+  "bass_share": 0.30,
+  "vocal_share": 0.20,
+  "brightness": 0.04
+}
+```
+
+This is an illustrative format example, not a training row or a reported measurement. The actual cache is a mapping from song folder name to that six-field object.
+
+The module handles empty arrays and silence with zeros. It rejects mismatched lengths, stereo arrays passed directly to the numerical API, complex samples, NaN/infinity, and nonpositive/nonfinite sample rates. Stereo-to-mono conversion belongs to the script.
+
+### Six definitions and standalone helpers
+
+| Output key / helper | Input | Calculation |
+| --- | --- | --- |
+| tempo_bpm(drums, sample_rate) | Mono drums | Positive spectral-flux onset envelope, followed by autocorrelation peak selection in 70-180 BPM. |
+| bass_low_share(bass, sample_rate) | Mono bass | Welch power strictly below 100 Hz divided by all bass Welch power. |
+| drums_share(stems) | All four mono stems | Drums mean-square energy divided by the sum of four stem mean-square energies. |
+| bass_share(stems) | All four mono stems | The same ratio for bass. |
+| vocal_share(stems) | All four mono stems | The same ratio for vocals. |
+| brightness(mix, sample_rate) | Already summed mono mix | Welch power strictly above 4,000 Hz divided by all mix Welch power. |
+
+bass_share answers "How much of the stems' total energy is bass?" bass_low_share answers "How much of the bass's own spectral power is below 100 Hz?" They have different denominators.
+
+For a stem x with N samples:
+
+```text
+mean_square_energy(x) = sum(x[n] ** 2) / N
+drums_share = drums_energy / (drums + bass + vocals + other energies)
+```
+
+Twice the amplitude gives four times the energy. If drums are twice as large as three otherwise equal stems, the share is 4/(4+1+1+1) = 4/7. The other stem is included in the denominator even though an other_share feature is not returned.
+
+Brightness is computed from the actual sum of the four mono stems. Phase cancellation therefore matters: two opposite waveforms can cancel in the mix while each still contributes its own stem energy.
+
+### Welch power fractions
+
+Both spectral features use scipy.signal.welch with a 4,096-sample segment for normal-length audio. For clips shorter than 4,096 samples, the segment is shortened to the available length to avoid warnings. SciPy's default window, overlap, and constant detrending are retained.
+
+The bass definition explicitly requires Welch with nperseg=4096. The definition does not specify a separate brightness estimator, so this implementation uses the same Welch setup on the summed mix.
+
+The numerator sums the selected power-density bins and divides by the sum of all bins. Uniform bin spacing cancels in the ratio. These are power fractions, not amplitude fractions or spectral centroids. If there is no spectral power, the result is 0.0. If the sample rate places Nyquist at or below 4 kHz, brightness is zero because no bins are above the cutoff.
+
+### Tempo step by step
+
+1. Normalize the drum amplitude for numerical stability.
+2. Use an STFT with n_fft=1024 and hop=512, without boundary padding.
+3. Take magnitudes. For each frequency bin, keep only increases between adjacent frames and sum them into an onset envelope.
+4. Subtract the envelope mean.
+5. Autocorrelate the envelope using SciPy's FFT-based correlation.
+6. Find positive local peaks with periods between 60/180 and 60/70 seconds.
+7. Treat peaks within 5% of the strongest as close and select the shortest period among them.
+8. Refine the selected lag with a parabola through its two neighbors, then convert it to BPM.
+
+The envelope rate is sample_rate/512, so lag positions are in envelope frames rather than audio samples. Interpolation improves estimates when the true beat period lies between those frames.
+
+The function returns 0.0 for silent drums, clips shorter than an STFT frame, envelopes too short to compare two of the longest allowed periods, or an absent positive peak. At the project's 44.1 kHz rate, the minimum useful duration is roughly 1.7-1.8 seconds.
+
+Tempo is an estimate of repeating drum attacks, not musical ground truth. Rhythmic subdivisions and real music can produce half/double-time ambiguity. The 90/120/140 BPM synthetic click tests verify the implementation; they do not measure real-song tempo accuracy.
+
+### Shared numerical helpers and safety
+
+| Internal helper | Purpose |
+| --- | --- |
+| _mono | Validates a finite, real mono array and converts calculations to float64. |
+| _sample_rate | Validates a positive finite rate. |
+| _validated_stems | Checks four equal-length mono arrays without stacking another full four-stem copy. |
+| _energy_shares | Computes all four energy ratios together. |
+| _spectral_share | Shares Welch setup, cutoff selection, silence handling, and ratio calculation. |
+
+The three standalone energy-share functions reuse _energy_shares. compute_features calls that shared calculation once rather than rescanning all four stems three times, then combines its results with tempo, bass spectrum, and mix brightness.
+
+A common amplitude scale prevents overflow when squaring or adding large values. It cancels in energy and spectral ratios, so it does not change their definitions. Zero denominators return zeros. Input arrays are read rather than edited.
+
+### Script processing and cache behavior
+
+| Function in scripts/compute_features.py | Responsibility |
+| --- | --- |
+| load_mono_stems | Reads drums/bass/vocals/other WAVs with dtype=float32 and always_2d=True; verifies matching rate/frame count; averages channels. |
+| load_cache | Loads an existing JSON object or starts with an empty dictionary if missing. |
+| valid_cache_entry | Checks that all six required cached fields are finite numbers, excluding booleans. |
+| save_cache | Writes JSON to a temporary file beside the destination, then replaces the cache after successful writing. |
+| print_row | Prints one song's six results with four decimal places. |
+| main | Selects song folders, applies cache/force rules, processes failures independently, and merges successful results. |
+
+Stereo mono conversion is the mean of left and right; mono WAV input is accepted unchanged apart from the array representation. Multichannel audio beyond stereo is rejected. Matching sample rates are used as supplied; this script does not resample or force 44.1 kHz.
+
+With no options, every song folder under stems/htdemucs is considered. --song takes one folder name. --force recomputes the selection even if cached. Otherwise a complete finite record is reused without loading the audio; partial or invalid cached records are recomputed.
+
+The cache has no audio timestamp/hash tracking. After changing WAVs, use --force. Unknown unrelated song entries remain in the merged file.
+
+Malformed JSON or a non-object cache is reported rather than silently discarded. A failed song is logged to stderr while other songs continue. Successful results are saved; a failed recomputation does not remove a previous record. The exit code is 1 if any song or save fails and 0 on success. Invalid command-line usage returns 2.
+
+Atomic replacement reduces the risk of leaving a half-written JSON file. The original cache remains if writing/replacement fails, and the temporary file is cleaned up. The script never rewrites the source WAVs.
+
+### Results and tests so far
+
+The script processed song01 through song05 on December 3 and saved five real-song records. A cached --song song01 run was also checked. Only names and numeric features were saved; no audio, model, or training label was generated.
+
+tests/test_features.py has 34 cases, including 60 Hz versus 1 kHz bass, 90/120/140 BPM clicks at 22.05/44.1/48 kHz, the 4/7 energy ratio, high/low brightness, silence, cancellation, and validators. tests/test_compute_features.py has 19 cases for temporary WAV loading, timing checks, cache selection/force, merging, error handling, and atomic writes.
+
+Synthetic signals stay in memory or temporary test folders. They are not inserted into the real cache or a training CSV. The actual cache is still not connected to ridge-model training or prediction; that remains a separate integration step.
 

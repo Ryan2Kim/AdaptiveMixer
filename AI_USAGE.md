@@ -47,3 +47,10 @@
 | 2026-12-03 | tests/test_esp32_config.py | Added 14 static source/config checks that do not compile or flash the firmware. | Pending your review. |
 | 2026-12-03 | PROJECT_DOCUMENTATION.md | Added the hardware-stage walkthrough and updated current/planned architecture, file roles, MQTT contract status, and the pending Python karaoke integration. | Pending your review. |
 | 2026-12-03 | AI_USAGE.md | Recorded all nine files assisted during the firmware implementation; no build or flash was performed. | Pending your review. |
+| 2026-12-03 | server/features.py | Added pure NumPy/SciPy feature calculations, one helper per feature, input validation, silence handling, and numerically safe energy/spectral ratios. | Pending your review. |
+| 2026-12-03 | scripts/compute_features.py | Added float32 WAV loading and mono conversion, matching-stem checks, cached/forced extraction, table output, and atomic JSON merging. | Pending your review. |
+| 2026-12-03 | tests/test_features.py | Added 34 synthetic cases covering each helper, tempo, spectral/energy fractions, silence, validation, and numerical limits. | Pending your review. |
+| 2026-12-03 | tests/test_compute_features.py | Added 19 temporary-file cases covering WAV validation, mono conversion, cache reuse/force, merges, failures, and atomic replacement. | Pending your review. |
+| 2026-12-03 | data/song_features.json | Generated six finite numeric features for each of five local real-song stem folders; saved no audio or training labels. | Pending your review. |
+| 2026-12-03 | PROJECT_DOCUMENTATION.md | Updated file roles, SciPy use, run commands, cache/model integration status, 191-test results, and a full feature-formula/helper walkthrough. | Pending your review. |
+| 2026-12-03 | AI_USAGE.md | Recorded all seven files assisted during offline feature extraction. | Pending your review. |
