@@ -3,3 +3,6 @@ __pycache__/
 .venv/
 *.wav
 *.mp3
+esp32/**/build/
+esp32/**/sdkconfig
+esp32/**/sdkconfig.old
