@@ -124,14 +124,19 @@ class StemPlayer:
             raise sd.CallbackStop
 
 
-def handle_command(command, gains):
+def handle_command(command, gains, publish_label=None):
     """Apply one typed command; return False when the user asks to quit."""
     words = command.lower().split()
     if not words:
         return True
     if words == ["quit"]:
         return False
-    if words == ["reset"]:
+    if words == ["label"]:
+        if publish_label is not None and publish_label():
+            print("Label queued; the bridge will validate and save it. Check its log.")
+        else:
+            print("Label not sent; check the MQTT connection.")
+    elif words == ["reset"]:
         gains.reset()
         print("All target gains reset to 0 dB.")
     elif words == ["status"]:
@@ -147,7 +152,7 @@ def handle_command(command, gains):
             index = STEM_NAMES.index(words[0])
             print(f"{words[0]} target: {gains.snapshot()[index]:+.1f} dB")
     else:
-        print("Commands: drums DB, bass DB, vocals DB, other DB, reset, status, quit")
+        print("Commands: drums DB, bass DB, vocals DB, other DB, reset, status, label, quit")
     return True
 
 
@@ -213,7 +218,7 @@ def main(argv=None):
         connection = PlayerMQTT(player, args.stem_folder.resolve().name)
         connection.start(args.broker)
         print(f"Loaded {stems.shape[1] / sample_rate:.2f} seconds at {sample_rate} Hz.")
-        print("Commands: drums DB, bass DB, vocals DB, other DB, reset, status, quit")
+        print("Commands: drums DB, bass DB, vocals DB, other DB, reset, status, label, quit")
 
         # Leaving this block stops and closes the stream, including on Ctrl+C.
         with sd.OutputStream(
@@ -225,7 +230,7 @@ def main(argv=None):
             while not player.finished.is_set():
                 connection.tick()
                 command = read_command(player.finished, on_poll=connection.tick)
-                if command is None or not handle_command(command, gains):
+                if command is None or not handle_command(command, gains, publish_label=connection.publish_label):
                     break
             if player.error is not None:
                 raise RuntimeError(f"Playback callback failed: {player.error}")

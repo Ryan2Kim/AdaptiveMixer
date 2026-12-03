@@ -277,3 +277,28 @@ def test_mqtt_startup_error_cleans_up(player, monkeypatch, fake_player_mqtt):
     assert stem_player.main(["unused"]) == 1
     stream.assert_not_called()
     fake_player_mqtt.stop.assert_called_once()
+
+
+@pytest.mark.parametrize("sent", [False, True])
+def test_label_command_reports_queuing_without_changing_targets(capsys, sent):
+    """The new command delegates publishing and distinguishes queued from saved feedback."""
+    state = stem_player.GainState()
+    state.set_gain("bass", 6)
+    publish = Mock(return_value=sent)
+    assert stem_player.handle_command("label", state, publish_label=publish)
+    publish.assert_called_once_with()
+    assert state.snapshot()[1] == 6
+    output = capsys.readouterr().out
+    assert ("Label queued" in output) == sent
+    assert ("Label not sent" in output) == (not sent)
+
+
+def test_main_wires_label_to_player_mqtt(player, monkeypatch, fake_player_mqtt):
+    """A typed label in the real main command loop calls the active MQTT publisher."""
+    monkeypatch.setattr(stem_player.sd, "OutputStream", MagicMock())
+    monkeypatch.setattr(stem_player, "load_stems", Mock(return_value=(player.stems, 44100)))
+    monkeypatch.setattr(stem_player, "read_command", Mock(side_effect=["bass 6", "label", "quit"]))
+    fake_player_mqtt.publish_label.return_value = True
+    assert stem_player.main(["unused"]) == 0
+    fake_player_mqtt.publish_label.assert_called_once_with()
+    fake_player_mqtt.stop.assert_called_once()

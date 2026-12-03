@@ -149,7 +149,7 @@ def test_bridge_outputs_reach_player_targets(control):
         return SimpleNamespace(rc=mqtt_control.mqtt.MQTT_ERR_SUCCESS)
 
     publisher.publish.side_effect = route
-    bridge.on_message(publisher, None, SimpleNamespace(topic="context/mode", payload=b"workout"))
+    bridge.on_message(publisher, bridge.BridgeState(), SimpleNamespace(topic="context/mode", payload=b"workout"))
     np.testing.assert_array_equal(control.player.gains.snapshot(), [3, 6, 0, -2])
 
 
@@ -200,3 +200,31 @@ def test_connection_and_publish_errors_are_logged(control, caplog):
     assert "connection failed" in caplog.text
     assert "disconnected" in caplog.text
     assert "publish returned error" in caplog.text
+
+
+def test_publish_label_uses_song_and_target_snapshot(control):
+    """Labels contain target dB gains, not intermediate smoothed gains or audio samples."""
+    control.player.gains.replace_gains({"drums_db": 1, "bass_db": 6, "vocals_db": -8, "other_db": 0})
+    control.player.current = np.full(4, -12.0)
+    assert control.publish_label() is True
+    publication = control.client.publish.call_args
+    assert publication.args[0] == "feedback/label"
+    assert json.loads(publication.args[1]) == {
+        "song": "song01", "gains": {"drums_db": 1.0, "bass_db": 6.0, "vocals_db": -8.0, "other_db": 0.0},
+    }
+    assert publication.kwargs == {"qos": 1, "retain": False}
+
+
+def test_offline_label_is_not_queued(control, caplog):
+    """Do not save an approval for later delivery when the broker is already offline."""
+    control.client.is_connected.return_value = False
+    assert control.publish_label() is False
+    control.client.publish.assert_not_called()
+    assert "Cannot send label" in caplog.text
+
+
+def test_failed_label_publish_is_reported(control, caplog):
+    """A request error must not be printed as a successful save."""
+    control.client.publish.return_value.rc = mqtt_control.mqtt.MQTT_ERR_NO_CONN
+    assert control.publish_label() is False
+    assert "Feedback label publish returned error" in caplog.text

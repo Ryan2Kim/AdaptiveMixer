@@ -6,6 +6,8 @@ import time
 
 import paho.mqtt.client as mqtt
 
+from server.presets import GAIN_KEYS
+
 LOGGER = logging.getLogger(__name__)
 
 
@@ -71,6 +73,25 @@ class PlayerMQTT:
             LOGGER.warning("Ignored malformed mix/gains message: %s", error)
             return
         LOGGER.info("Applied MQTT target gains")
+
+    def publish_label(self):
+        """Queue a main-thread approval event using one complete snapshot of target dB gains."""
+        if not self.client.is_connected():
+            LOGGER.warning("Cannot send label while MQTT is disconnected")
+            return False
+        targets = self.player.gains.snapshot()
+        payload = {
+            "song": self.song,
+            "gains": {key: float(value) for key, value in zip(GAIN_KEYS, targets)},
+        }
+        result = self.client.publish(
+            "feedback/label", json.dumps(payload, allow_nan=False), qos=1, retain=False,
+        )
+        if result.rc != mqtt.MQTT_ERR_SUCCESS:
+            LOGGER.warning("Feedback label publish returned error code %s", result.rc)
+            return False
+        LOGGER.info("Queued feedback label for %s using target dB gains", self.song)
+        return True
 
     def publish_status(self, playing):
         """Queue a current status snapshot; skip offline telemetry instead of saving it."""

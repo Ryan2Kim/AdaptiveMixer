@@ -175,4 +175,4 @@ mosquitto_pub -h localhost -q 1 -t device/cmd -m mode:workout
 
 Start a new context/mode subscriber after a press to confirm the broker replays the retained mode. Disconnect/reconnect the broker and confirm MQTT reconnect/subscription logs.
 
-The current Python server/presets.py still defines only three modes, so the existing bridge ignores karaoke until its fixed karaoke rule is implemented. The firmware nevertheless publishes karaoke correctly; that Python follow-up was not folded into this firmware change.
+The Python bridge now handles karaoke through the fixed GainModel rule (drums/bass/other +3 dB, vocals -24 dB). It rejects karaoke feedback labels because that rule is never learned. No firmware behavior changed during this later Python integration.

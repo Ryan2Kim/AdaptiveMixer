@@ -67,3 +67,14 @@
 | 2026-12-03 | .gitignore | Added *.joblib so generated model artifacts are excluded from normal Git additions. | Pending your review. |
 | 2026-12-03 | PROJECT_DOCUMENTATION.md | Updated the implementation status and added the complete residual-model, provenance, baseline, validation, CLI, and synthetic-demo walkthrough. | Pending your review. |
 | 2026-12-03 | AI_USAGE.md | Recorded all thirteen files assisted during the offline model work. | Pending your review. |
+| 2026-12-03 | server/feedback.py | Added pure folder/status/feature validation, context-and-song gain selection, and strict source=real label-row building without clamping invalid labels. | Pending your review. |
+| 2026-12-03 | server/bridge.py | Added saved-file loading/reloading, persistent context/song state, model/karaoke/preset selection, feedback CSV appends, model/status replies, heartbeat deduplication, and normal restart resynchronization. | Pending your review. |
+| 2026-12-03 | player/stem_player.py | Added the typed label command and MQTT publisher wiring while preserving the audio callback source. | Pending your review. |
+| 2026-12-03 | player/mqtt_control.py | Added non-retained QoS 1 approval publishing with the folder name and one complete target-dB snapshot, plus offline/error reporting. | Pending your review. |
+| 2026-12-03 | tests/test_feedback.py | Added 33 pure cases for gain selection, exact row schema, missing features, context rules, invalid gains, and nonmutation. | Pending your review. |
+| 2026-12-03 | tests/test_bridge.py | Updated and expanded to 43 cases for stateful callbacks, subscriptions, reload-only behavior, model status, heartbeats, restarts, and temporary CSV handling. | Pending your review. |
+| 2026-12-03 | tests/test_player_mqtt.py | Adapted the bridge route to persistent state and added target-label payload/offline/error cases; 26 cases total. | Pending your review. |
+| 2026-12-03 | tests/test_stem_player.py | Added command feedback and main-loop label wiring tests; 27 cases total. | Pending your review. |
+| 2026-12-03 | PROJECT_DOCUMENTATION.md | Updated the current behavior and added the full live model/approval/CSV/reload walkthrough, protocol semantics, and 288-test results. | Pending your review. |
+| 2026-12-03 | esp32/mixer_node/README.md | Replaced the stale karaoke-bridge limitation with the now-implemented fixed-rule selection and label exclusion status. | Pending your review. |
+| 2026-12-03 | AI_USAGE.md | Recorded all eleven files assisted during live model and label integration. | Pending your review. |

@@ -21,6 +21,7 @@ Updated: December 3, 2026. This guide describes the files currently in the repos
 15. [ESP32 firmware and hardware stages](#15-esp32-firmware-and-hardware-stages)
 16. [Offline song features and cache](#16-offline-song-features-and-cache)
 17. [Residual model, provenance, and evaluation](#17-residual-model-provenance-and-evaluation)
+18. [Live model selection and label collection](#18-live-model-selection-and-label-collection)
 
 ## 1. What the project does
 
@@ -39,7 +40,7 @@ The code currently implements the local playback foundation:
 - Compute six offline features from prepared stems and cache numeric results per song.
 - Test these behaviors using small generated arrays, temporary WAV files, simulated audio streams, and fake MQTT clients.
 
-The server includes a preset-based MQTT bridge: it receives a context name and publishes four dB gains plus a device command. The player now subscribes to those gains in a Paho background thread while keeping terminal commands available. It also publishes song, playing, and underrun status about once per second. ESP32 firmware source now supports both hardware stages and RSSI telemetry, but has not been built or flashed during this work. The offline residual-model API, baselines, and song-held-out evaluation now exist. The live MQTT bridge still uses presets; model integration, real feedback collection, and the browser website remain planned.
+The server now includes a model-aware MQTT bridge: it remembers context and song, selects fixed/preset/learned gains, publishes four dB gains and a device command, and saves explicitly approved label rows. The player now subscribes to those gains in a Paho background thread while keeping terminal commands available. It also publishes song, playing, and underrun status about once per second. ESP32 firmware source now supports both hardware stages and RSSI telemetry, but has not been built or flashed during this work. The offline residual-model API, baselines, and song-held-out evaluation now exist. The bridge loads the saved feature/model files and collects label approvals. Real feedback collection by the user, training/evaluation on those rows, and the browser website remain to be carried out.
 
 ## 2. Work completed so far
 
@@ -56,6 +57,7 @@ The dates below follow the development records in `AI_USAGE.md`.
 | ESP32 firmware, December 3 | Extended the user's ESP-IDF station copy with table-driven CYCLE/DIRECT buttons, retained mode publishing, command logs, RSSI telemetry, Kconfig, and wiring instructions. | Adds the hardware-side source; 14 source/config checks passed without compiling or flashing. |
 | Offline features, December 3 | Added pure numerical helpers, a cached batch extractor, synthetic-signal tests, and data/song_features.json for five local songs. | Gives future model/feedback code reusable song descriptors without processing audio in the playback callback. |
 | Residual model and evaluation, December 3 | Added GainModel, CSV source guards, training/evaluation scripts, baselines, and a separately labeled synthetic generator/demo. | Tests the offline learning path without claiming real-feedback performance or changing the live bridge. |
+| Live model and label flow, December 3 | Connected saved features/models to bridge state, added strict feedback row logging and the typed label command, and made model/retrain reload saved files with a status reply. | Completes the software approval-to-CSV path while keeping fitting separate from reload and all I/O outside the audio callback. |
 | Current supporting files | The repository also contains `pytest.ini` and an empty `data/LICENSES.md`. | Test discovery is configured; the license-notes file still needs content. |
 | This guide, November 29 | Documents the current implementation, its connections, and planned extensions. | Provides a study and presentation reference. |
 
@@ -84,15 +86,17 @@ Ignore rules do not remove files that Git already tracks. Also, ignoring `stems/
 | [scripts/check_stems.py](scripts/check_stems.py) | Reads metadata for the four required WAV files in every song folder and reports problems. |
 | [player/mixer.py](player/mixer.py) | Implements dB conversion, a soft limiter, gain smoothing, and stereo mixing with NumPy. |
 | [player/stem_player.py](player/stem_player.py) | Loads a song, runs the audio callback, handles terminal commands, and starts/stops MQTT control. GainState safely shares complete target arrays. |
-| [player/mqtt_control.py](player/mqtt_control.py) | Owns PlayerMQTT: background gain messages, reconnect subscriptions, main-thread status timing, and network cleanup. |
+| [player/mqtt_control.py](player/mqtt_control.py) | Owns PlayerMQTT: background gain input, label event output, reconnect subscriptions, main-thread status timing, and network cleanup. |
 | [tests/test_check_stems.py](tests/test_check_stems.py) | Uses standard-library unittest, temporary WAV files, and captured output to check metadata validation and return codes. |
 | [tests/test_mixer.py](tests/test_mixer.py) | Uses pytest and generated arrays to check the mixer math without audio hardware. |
 | [tests/test_stem_player.py](tests/test_stem_player.py) | Uses pytest, temporary WAV files, simulated streams, and fake MQTT control to check loading, commands, callback output, polling, broker options, and cleanup. |
 | [tests/test_player_mqtt.py](tests/test_player_mqtt.py) | Checks JSON gain input, concurrent complete-array updates, snapshots that do not wait on writer locks, status timing, reconnects, and network cleanup. |
 | [server/presets.py](server/presets.py) | Stores the three starting context presets and validates four-field dB gain dictionaries using only Python's standard library. |
-| [server/bridge.py](server/bridge.py) | Connects to MQTT, subscribes to context/mode, and publishes preset gains and device commands. |
+| [server/bridge.py](server/bridge.py) | Loads features/model, remembers context/song/playback state, chooses gains, appends validated real labels, and handles reload/status messages over MQTT. |
+| [server/feedback.py](server/feedback.py) | Pure folder/status/feature validation, context-and-song gain selection, and strict real-label row construction. |
 | [tests/test_presets.py](tests/test_presets.py) | Checks known and unknown modes, independent copies, required gain fields, numeric validation, and clamping. |
-| [tests/test_bridge.py](tests/test_bridge.py) | Uses a fake Paho client to check messages, v2 callbacks, subscription restoration, reconnect settings, logging, and shutdown. |
+| [tests/test_bridge.py](tests/test_bridge.py) | Uses fake MQTT and temporary files to check state changes, model reloads, fallback/status, validation, CSV appends, reconnects, and cleanup. |
+| [tests/test_feedback.py](tests/test_feedback.py) | Pure checks for choosing gains and building complete, finite, in-range real-feedback rows without mutating inputs. |
 | [esp32/mixer_node/README.md](esp32/mixer_node/README.md) | Firmware file map, verified local API sources, build/flash commands for the user, layout configuration, wiring, and acceptance demo. |
 | [esp32/mixer_node/main/station_example_main.c](esp32/mixer_node/main/station_example_main.c) | Original Wi-Fi setup with private Kconfig credentials; starts mixer services only after an IP is acquired. |
 | [esp32/mixer_node/main/mixer_node.c](esp32/mixer_node/main/mixer_node.c) | Shared button table, queue-only ISR, worker debounce, MQTT events, publish logs, and five-second RSSI task. |
@@ -124,8 +128,8 @@ Ignore rules do not remove files that Git already tracks. Also, ignoring `stems/
 | `player/` | Playback code and reusable mixer calculations. |
 | `scripts/` | Standalone utilities, currently the stem checker. |
 | `tests/` | Automated tests. They are development tools, not part of normal playback. |
-| `data/` | Contains cached features and the separately labeled synthetic demo CSV. Real mixes.csv is not present. Generated .joblib models are ignored. |
-| `server/` | Contains presets, feature calculations, offline model/CSV helpers, and the MQTT bridge. Connecting the model to that bridge remains pending. |
+| `data/` | Contains cached features and the separately labeled synthetic demo CSV. Real mixes.csv is created on the first accepted user label; no real labels were fabricated by this implementation. Generated .joblib models are ignored. |
+| `server/` | Contains presets/features/model, shared CSV/feedback helpers, and the live model-aware bridge. |
 | `esp32/` | Contains mixer_node, the ESP-IDF 6.1-beta1 / managed-MQTT firmware project. See section 15 and its README for both hardware stages. |
 | `.venv/` | Local Python environment containing installed libraries. Generated locally and ignored by Git. |
 | `.git/` | Git's version history and repository metadata. |
@@ -367,6 +371,7 @@ File: [player/mqtt_control.py](player/mqtt_control.py). Keeping this class separ
 | on_disconnect(...) | Logs disconnects; an unexpected loss does not stop the audio stream. |
 | on_message(...) | Decodes UTF-8 JSON, asks GainState to validate/clamp/replace targets, and logs malformed messages without changing gains. |
 | publish_status(playing) | Queues a small status JSON from the main thread if connected. Uses QoS 0 and retain=False because status is refreshed periodically. |
+| publish_label() | From the main thread, queues the current song/target-gain approval at QoS 1 with retain=False, or reports that it could not be sent. |
 | tick() | Uses a monotonic clock to schedule immediate status, then at most one status per second. Called by the main loop and console polls. |
 | stop() | After audio closes, tries a final playing=false status, waits up to one second for its local send, disconnects, and joins Paho's thread. |
 
@@ -380,7 +385,7 @@ GainState.replace_gains reuses server.presets.validate_gains. Missing fields, st
 
 After validation, the array uses the fixed order drums, bass, vocals, other and is installed in a single assignment. The next audio callback picks up the complete set and uses the existing dB smoothing. The MQTT thread never touches the current smoothed gains or audio position.
 
-Typed commands still work. They and MQTT updates have no separate priority: the latest serialized write determines the target. A terminal reset can therefore be followed by another MQTT message that changes all targets again. The typed status command prints target gains; the MQTT player/status topic reports playback state instead.
+Typed commands still work. They and MQTT updates have no separate priority: the latest serialized write determines the target. A terminal reset can therefore be followed by another MQTT message that changes all targets again. The typed status command prints target gains; the MQTT player/status topic reports playback state instead. The new label command queues a separate approval event; it does not change gains or wait for delivery.
 
 A typical telemetry message is:
 
@@ -402,7 +407,7 @@ The reader supports printable characters, Enter, and Backspace. Arrow/function-k
 
 This implementation requires an interactive native Windows terminal. Redirected standard input and notebook-style consoles are not supported by the command reader.
 
-### handle_command(command, gains)
+### handle_command(command, gains, publish_label=None)
 
 Splits a command into words, handles uppercase or lowercase input, updates gains, and prints feedback from the main thread.
 
@@ -414,6 +419,7 @@ Splits a command into words, handles uppercase or lowercase input, updates gains
 | `other 3` | Sets the other-instruments target to +3 dB. |
 | `reset` | Sets every target to 0 dB. Smoothing still applies. |
 | `status` | Prints target gains in dB, rather than the intermediate smoothed values. |
+| `label` | Queues feedback/label with the folder name and one complete snapshot of current target dB gains. The bridge validates and saves it. |
 | `quit` | Returns False so the main loop exits and closes the stream. |
 
 Invalid gains are rejected without changing the target. Out-of-range finite numbers are clamped. Blank commands do nothing; unknown commands print the supported syntax.
@@ -500,7 +506,7 @@ plain-text context/mode message
 
 This path does not load or send audio. The player's Paho background thread now receives mix/gains and replaces its complete gain targets, which feed the existing smoother and mixer. The device/cmd output is implemented in the bridge, and the new firmware subscribes and logs its length-delimited messages. Firmware behavior still needs a user-run build and hardware verification.
 
-The bridge is a temporary preset-based source of gains for the eventual adaptive system. It does not train or call a model and does not use song features.
+The bridge now calls GainModel.predict with the current song's saved features when available, uses the preset if features/model learning are unavailable, and always uses the fixed karaoke rule. It does not fit a model inside the MQTT callback. model/retrain reloads saved files only, as explicitly requested.
 
 ### Starting presets: server/presets.py
 
@@ -537,15 +543,16 @@ AGENTS.md is the project contract. The bridge implements the three topics marked
 
 | Required MQTT topic | Payload and purpose | Current implementation |
 | --- | --- | --- |
-| context/mode | Plain text casual, workout, focus, or karaoke; QoS 1, retained. | Firmware publishes all four. The existing bridge recognizes only the first three until its karaoke rule is added. |
+| context/mode | Plain text casual, workout, focus, or karaoke; QoS 1, retained. | Bridge remembers all four and recomputes gains when the context changes. |
 | mix/gains | JSON with drums_db, bass_db, vocals_db, and other_db. | Bridge publishes at QoS 1, not retained; player subscribes at QoS 1, validates/clamps JSON, and replaces targets. |
 | device/cmd | Plain text such as mode:workout. | Bridge publishes at QoS 1, not retained. Firmware subscribes at each MQTT connection and logs messages. |
-| player/status | JSON such as {"song":"song01","playing":true,"underruns":0}. | Player publishes about once per second at QoS 0, not retained, plus a best-effort stopped message on exit. No server status subscriber is implemented yet. |
+| player/status | JSON such as {"song":"song01","playing":true,"underruns":0}. | Bridge tracks song changes and normal stopped-to-playing transitions. Repeated heartbeats do not reset gains. |
 | device/status | JSON such as {"rssi":-55}, every five seconds. | Firmware samples AP RSSI and queues non-retained QoS 0 status while connected. |
-| feedback/gains, feedback/label | Website slider gains and human-approved training labels. | Current AGENTS.md contract; not implemented. Replaces the initial feedback/adjust plan. |
+| feedback/gains | Website slider gain adjustments. | Still planned. |
+| feedback/label | JSON with song and four target gains, representing an explicit approval. | Player label command publishes it; bridge validates and appends source=real rows. |
 | player/cmd, player/features | Website playback commands and approximately 5 Hz meters/spectrum. | Planned; current player does not implement these topics. |
 | library/list, library/prepare | Retained song-state list and background stem preparation requests. | Planned. |
-| model/retrain, model/status | Retraining requests and model status. | Planned. |
+| model/retrain, model/status | Reload request and {"trained":bool,"n_rows":int} reply. | Bridge reloads existing feature/model files and republishes current gains. It does not train on this topic. |
 
 A **broker** routes messages by topic. The project uses Mosquitto on the laptop, port 1883. A **subscriber** asks for a topic; a **publisher** sends data to it.
 
@@ -555,38 +562,21 @@ The bridge deliberately leaves outgoing retain=False. It receives the retained c
 
 Gain messages carry numbers; audio remains local. Context and device messages follow their separate plain-text contracts. The device command indicates the selected mode, not proof that the player has applied it.
 
-### Callback functions: server/bridge.py
+### Callback functions and state: server/bridge.py
 
-**on_connect(client, userdata, connect_flags, reason_code, properties)** logs success or rejection and requests the context/mode subscription on success. Subscribing here restores the subscription after each reconnect. It also logs a failed subscription request.
+BridgeState owns the last confirmed context, current song/playback flag, validated feature cache, model, and file paths. main loads the saved files before constructing the MQTT client.
 
-**on_connect_fail(client, userdata)** logs failed connection attempts. Paho's retry loop, rather than this callback, schedules another attempt.
+- on_connect(client, state, flags, reason, properties) restores QoS 1 subscriptions to context/mode, player/status, feedback/label, and model/retrain. After reconnecting, it also republishes an active remembered selection.
+- on_connect_fail and on_disconnect preserve connection logging and Paho's automatic retry behavior.
+- on_message dispatches those four topics. It only changes context after a valid mode, and only selects new gains on changed context/song or a normal stopped-to-playing restart. Repeated heartbeats leave adjustments alone.
+- publish_message serializes small JSON/text payloads and logs queued requests or errors without waiting for delivery.
+- append_label_row checks/creates the CSV header and appends one completely validated approval.
+- create_client(state) passes the state through Paho userdata, uses callback API v2, and keeps the 1-to-30-second reconnect delays.
+- main accepts --broker (default localhost), loads data/song_features.json and data/model.joblib, and runs the reconnecting MQTT loop. Missing/incompatible models or feature files are logged and safely fall back to presets.
 
-**on_disconnect(client, userdata, disconnect_flags, reason_code, properties)** logs a normal disconnect or an error. This five-argument signature is the Paho callback API v2 form.
+The initial playback choice is casual if no context has arrived, but labels require an actual valid learned-context message. A label cannot silently acquire an invented training context.
 
-**on_message(client, userdata, message)** handles received context messages:
-
-1. Ignore and log an unexpected topic.
-2. Decode the bytes as UTF-8 and trim surrounding whitespace.
-3. Ignore and log invalid UTF-8, empty text, unknown modes, or an incorrect format.
-4. Look up a preset and validate its four numeric gains.
-5. Queue a JSON gain message and the plain-text mode command.
-6. Log successful queuing or any publish-request error codes.
-
-The input is plain text: workout is valid, while {"mode":"workout"} is not. Uppercase WORKOUT is also unknown. Surrounding spaces or a trailing newline are accepted.
-
-The callback never waits for a publish acknowledgment. Waiting in the same network thread could prevent the loop from processing that acknowledgment. A "Queued" log means Paho accepted the request, not that a device applied it. The two publishes are separate requests, not an atomic transaction.
-
-### Client setup, reconnects, and shutdown
-
-**create_client()** constructs a Paho client with CallbackAPIVersion.VERSION2 and reconnect_on_failure=True, attaches the callbacks, and enables Paho logging. requirements.txt restricts paho-mqtt to >=2,<3 so the expected API is available.
-
-Reconnect delays start at 1 second, double between failed attempts, and are capped at 30 seconds. A successful broker connection resets the delay.
-
-**main(argv=None)** accepts --broker, defaulting to localhost. It uses connect_async on port 1883 with a 60-second keepalive, then loop_forever(retry_first_connection=True). This retries even if the broker is unavailable at initial startup. Keepalive lets the connection exchange liveness traffic while no context changes occur.
-
-Paho's network loop services these callbacks in the bridge process. It is separate from the audio player's callback and does not need to run inside the player.
-
-Ctrl+C stops the bridge, and the finally block calls disconnect. Normal shutdown returns 0; handled configuration/network errors return 1. Connection attempts, connection changes, ignored input, and publish requests are logged.
+model/retrain reloads the two existing saved files, replies on model/status with trained/n_rows, and refreshes active gains. It does not fit or save a model. First use scripts/train_model.py after collecting labels; then send the reload request.
 
 ### The remaining adaptive path
 
@@ -605,9 +595,9 @@ ESP32-S3 or website chooses casual / workout / focus / karaoke
 
 The December 3 AGENTS.md updates the planned model to nine inputs: three one-hot learned contexts plus six standardized features (tempo_bpm, bass_low_share, drums_share, bass_share, vocal_share, brightness). One-hot means one context column is 1 and the others are 0. Ridge regression predicts four residual dB adjustments, which are added to the context preset. Karaoke is never learned: its fixed model-API rule is drums/bass/other +3 dB and vocals -24 dB.
 
-The six features are computed offline and saved in data/song_features.json. The model API can now learn residuals from labeled rows, and the evaluation script performs leave-one-song-out comparison. The synthetic generator reads the feature cache. The live bridge does not yet load the model/cache and still uses its original three presets. Real label collection, automatic preparation scheduling, and bridge/model integration remain planned. Karaoke is fixed in the model API, but the live bridge still needs to call that rule.
+The six features are computed offline and saved in data/song_features.json. The live bridge now loads that cache and data/model.joblib, and selects predictions by context and current song. The label command and bridge can collect real rows after a user approves a mix. Train/evaluate those rows with the offline scripts, then send model/retrain to reload the saved artifacts. Automatic preparation scheduling and the website remain planned.
 
-The current website plan is plain HTML/CSS/JS using MQTT over WebSockets, without Flask. It is intended to control playback, preparation, and feedback. Existing terminal commands adjust live targets only; they do not persist feedback or train a model.
+The current website plan is plain HTML/CSS/JS using MQTT over WebSockets, without Flask. It is intended to control playback, preparation, and feedback. Gain commands adjust live targets; label explicitly asks the bridge to persist an approved row. Model fitting remains an offline script operation.
 
 ## 11. How to run the current project
 
@@ -744,9 +734,25 @@ mosquitto_pub -h localhost -q 1 -t context/mode -m sleep
 
 The bridge should log that it ignored the message and publish no new outputs. These are runnable integration-demo instructions; automated tests use a fake client instead of a real broker.
 
-Because workout was retained, restarting the bridge can cause that mode to be received and republished. The bridge's gain outputs are not retained, so starting a new player after that publication does not replay those gains. Publish the context again after the player has subscribed, or start the player before publishing the mode. A reconnecting player keeps its last targets until a new gain message arrives.
+Because workout was retained, restarting the bridge can cause that mode to be received and republished. The bridge's gain outputs are not retained. A new song report or normal stopped-to-playing transition causes the bridge to send the current selection again. Bridge reconnects also reassert active state. Steady same-song heartbeats do not continually reset user adjustments.
 
-The song should now move toward the workout balance through the existing smoother. The monitor also shows player/status about once per second. Typed bass 6, reset, status, and quit commands remain available; later MQTT updates can replace those targets.
+The song should now move toward the workout balance through the existing smoother. The monitor also shows player/status about once per second. Typed bass 6, reset, status, label, and quit commands remain available. Repeated status heartbeats do not reset targets; changed context/song, a normal playback restart, reconnect resynchronization, or a model reload can replace them.
+
+### Approve a mix, train offline, then reload
+
+Start the bridge and player as above, choose a valid learned context, adjust the mix, and type label in the player's terminal when you approve it. The player prints that the event was queued; look for Saved real feedback in the bridge log to confirm acceptance.
+
+Labels use the message's folder name and a complete snapshot of target dB gains. The bridge supplies its last valid context, saved features, receipt timestamp, and source=real. It rejects karaoke, missing features, incomplete/nonnumeric/nonfinite gains, values outside [-24,12], and retained label events.
+
+After enough genuine approvals, evaluate and fit the real CSV:
+
+```powershell
+.\.venv\Scripts\python.exe scripts/evaluate_model.py
+.\.venv\Scripts\python.exe scripts/train_model.py
+mosquitto_pub -h localhost -q 1 -t model/retrain -m reload
+```
+
+The last command reloads saved files only. Watch model/status for {"trained":true,"n_rows":...}; fewer than ten loaded training rows reports trained=false and uses presets. No tests created real project feedback or a real model.
 
 ### Run tests without starting playback
 
@@ -770,10 +776,11 @@ Run one area at a time:
 | --- | --- | --- |
 | tests/test_check_stems.py | 9 | Matching metadata, missing or unreadable stems, sample-rate and frame-count mismatches, missing/empty input directories, and continuing after a bad song. |
 | tests/test_mixer.py | 17 | Gain conversion and clamping, 0 dB summing, approximately doubled amplitude at +6 dB, quiet output at -24 dB, limiter behavior, monotonic smoothing, time constants, continuity between blocks, empty blocks, and invalid inputs. |
-| tests/test_stem_player.py | 24 | WAV loading/validation, commands, callback mixing, padding, underruns, stream cleanup, device listing, broker forwarding, polling hooks, and MQTT startup-error cleanup. |
-| tests/test_player_mqtt.py | 23 | Background Paho setup, reconnect subscriptions, JSON rejection/clamping, complete concurrent gain updates, nonblocking snapshots, bridge-to-player routing, status timing, and network cleanup. |
+| tests/test_stem_player.py | 27 | Playback/commands, unchanged callback mixing, broker/polling lifecycle, label command results, and main-loop label wiring. |
+| tests/test_player_mqtt.py | 26 | Gain input, atomic snapshots, status timing, bridge routing, network cleanup, complete label target payloads, and offline/publish-error reporting. |
 | tests/test_presets.py | 29 | Exact preset values, unknown modes, independent copies, clamping without mutation, missing fields, invalid values, extra fields, and large integers. |
-| tests/test_bridge.py | 22 | Valid and malformed messages, both published topics, v2 callbacks, subscription restoration, retry configuration, connection and publish errors, and cleanup. |
+| tests/test_bridge.py | 43 | Persistent selection, karaoke, malformed messages, all subscriptions, reconnects, model/file reloads, status replies, heartbeat/restart behavior, and strict temporary CSV handling. |
+| tests/test_feedback.py | 33 | Pure gain selection, feature/song validation, row schema, boundaries, nonmutation, server-owned context/source, and rejection of unlabelable approvals. |
 | tests/test_esp32_config.py | 14 | Static source/config checks for ISR boundaries, table layouts, GPIO defaults, first cycle mode, debounce, publish flags, subscription placement, RSSI timing, and startup dependencies. |
 | tests/test_features.py | 34 | Each numerical helper, 90/120/140 BPM click trains, bass and brightness frequency bands, energy ratios, silence/empty input, cancellation, validation, and large/quiet signals. |
 | tests/test_compute_features.py | 19 | Stereo-to-mono WAV loading, mismatched timing, cache creation/reuse/force, selection, merges, malformed caches, failed songs, atomic replacement, and table output. |
@@ -786,7 +793,7 @@ The checker tests use unittest, which pytest can also discover. Mixer tests use 
 
 The full suite passed all 124 cases on November 29 after MQTT player integration. This adds 23 MQTT-player cases and 3 player integration cases to the previous 98-case suite. The callback source was also checked to remain unchanged. MQTT tests use fake clients, including an in-memory bridge-to-player route; no live broker, ESP32, or physical audio output was exercised by them.
 
-After offline feature extraction, the full suite passed 191 cases. Following the model work on December 3, all 228 cases passed, including 19 model cases and 18 model-script cases. Firmware checks remain static; no C compilation, firmware flash, live MQTT, or physical audio output was performed by the suite.
+After offline feature extraction, 191 cases passed; offline modeling increased that to 228. Following the live model/label integration on December 3, all 288 cases passed. Firmware checks remain static; no C compilation, firmware flash, live MQTT, or physical audio output was performed by the suite.
 
 Simulated tests confirm the expected code behavior. They do not prove that a particular physical device, driver, or machine will play without glitches. Physical audio output was not verified as part of these implementation checks.
 
@@ -811,15 +818,15 @@ Simulated tests confirm the expected code behavior. They do not prove that a par
 | The bridge or player keeps retrying | Check that Mosquitto is running on the selected host, port 1883. The player's audio and typed controls remain usable while its background client retries. |
 | The bridge ignores a context message | Send the lowercase plain text casual, workout, or focus, rather than JSON or a gain dictionary, to context/mode. |
 | No feedback page exists | The HTML/CSS/JS website and feedback persistence remain planned. |
-| Firmware publishes karaoke but audio stays unchanged | The model API now has the fixed karaoke rule, but the current bridge still ignores karaoke until it is integrated. |
+| Karaoke mode is selected | The bridge now sends the fixed drums/bass/other +3 dB, vocals -24 dB rule; karaoke labels are rejected. |
 | Training reports no eligible rows | Collect real feedback in data/mixes.csv; synthetic rows require explicit --allow-synthetic and are not reportable results. |
 | Ridge matches presets during evaluation | Check fold training counts: fewer than 10 eligible training rows forces the ridge preset fallback within that fold. |
 
-Additional current limits: there is no playlist, seek, pause, real-feedback collection, automatic Demucs preparation workflow, or real-feedback-trained model. Offline feature/model scripts exist, but the live bridge does not yet use them. Firmware source exists but has not been compiled or tested on a board during this change. The bridge uses fixed presets rather than a learned model. The local license-notes file is empty, and the README still has setup-era placeholders.
+Additional current limits: there is no playlist, seek, pause, automatic Demucs preparation workflow, or browser website. Real-feedback logging and live model selection are implemented, but actual human feedback collection/training still has to be performed. Firmware source exists but has not been compiled or tested on a board during this change. The bridge uses learned predictions when a usable saved model and song features exist; otherwise it safely uses presets. The local license-notes file is empty, and the README still has setup-era placeholders.
 
 ## 14. An explanation you can give aloud
 
-> Our project separates each song offline into drums, bass, vocals, and other instruments. The part we have implemented checks those files, loads them into memory, and plays them while letting us adjust each stem's volume. The player handles files, terminal commands, and the sound device, while a separate NumPy module handles gain conversion, smoothing, mixing, and limiting. A small gain-state object serializes writers and swaps complete arrays, letting the audio callback take a consistent snapshot without waiting for the writer lock. We have tests that simulate playback without requiring speakers. We have also implemented a separate MQTT bridge that turns a context name into four starting preset gains and a device command. The player receives those gains on Paho's background thread and reports playback status once per second while terminal commands remain available. We now also have table-driven ESP32 firmware source for a BOOT-button cycle or four direct buttons, plus five-second RSSI reports. It still needs to be built and verified on the board. We can also compute and cache six song descriptors offline using NumPy and SciPy, so that work stays out of the audio callback. We also have an offline ridge residual model, preset/context-mean comparisons, and song-held-out evaluation with a fresh scaler in every fold. Only synthetic demo labels exist so far; connecting the trained model to the live bridge, collecting real labels, and adding the website remain future work.
+> Our project separates each song offline into drums, bass, vocals, and other instruments. The part we have implemented checks those files, loads them into memory, and plays them while letting us adjust each stem's volume. The player handles files, terminal commands, and the sound device, while a separate NumPy module handles gain conversion, smoothing, mixing, and limiting. A small gain-state object serializes writers and swaps complete arrays, letting the audio callback take a consistent snapshot without waiting for the writer lock. We have tests that simulate playback without requiring speakers. We have also implemented a separate MQTT bridge that turns a context name into four starting preset gains and a device command. The player receives those gains on Paho's background thread and reports playback status once per second while terminal commands remain available. We now also have table-driven ESP32 firmware source for a BOOT-button cycle or four direct buttons, plus five-second RSSI reports. It still needs to be built and verified on the board. We can also compute and cache six song descriptors offline using NumPy and SciPy, so that work stays out of the audio callback. We also have an offline ridge residual model, preset/context-mean comparisons, and song-held-out evaluation with a fresh scaler in every fold. The bridge now loads the saved model/features and records explicit label approvals. Genuine user labels and a real trained model still have to be collected/created; the website remains future work.
 
 Useful follow-up explanations:
 
@@ -837,7 +844,7 @@ Useful follow-up explanations:
 
 The project now contains firmware source in [esp32/mixer_node](esp32/mixer_node/README.md), created from the user's copy of ESP-IDF's station example. It targets ESP32-S3 and was checked against the installed ESP-IDF v6.1-beta1 sources and the project's resolved espressif/mqtt 1.1.0 headers.
 
-The exact board model is still the placeholder <BOARD NAME>. Pin assignments describe GPIO numbers, not physical header positions. **The firmware has not been built or flashed during this work.**
+The exact board model is still the placeholder `<BOARD NAME>`. Pin assignments describe GPIO numbers, not physical header positions. **The firmware has not been built or flashed during this work.**
 
 ### Why the firmware is split into two C files
 
@@ -918,7 +925,7 @@ Run only those checks from the repository root:
 
 The firmware README contains build/flash commands for the user to run, layout-switch instructions, and a manual serial/Mosquitto acceptance checklist. No idf.py, CMake, compiler, build, or flash command was executed during implementation. Existing sdkconfig, build output, the dependency manifest/lockfile, and managed components were not modified.
 
-The current Python bridge handles casual, workout, and focus. It still ignores karaoke, so selecting karaoke on the board will publish the correct retained context but will not yet change the player's gains. The model API now implements the fixed karaoke rule, but connecting that rule to the live bridge is a separate Python follow-up. No model, website, or browser telemetry feature is claimed to be implemented by this firmware change.
+The Python bridge now handles all four modes, including the fixed karaoke rule. The board's karaoke selection therefore produces the prescribed gain message, while attempts to label karaoke are rejected. No model, website, or browser telemetry feature is claimed to be implemented by this firmware change.
 
 
 ## 16. Offline song features and cache
@@ -1036,14 +1043,14 @@ The script processed song01 through song05 on December 3 and saved five real-son
 
 tests/test_features.py has 34 cases, including 60 Hz versus 1 kHz bass, 90/120/140 BPM clicks at 22.05/44.1/48 kHz, the 4/7 energy ratio, high/low brightness, silence, cancellation, and validators. tests/test_compute_features.py has 19 cases for temporary WAV loading, timing checks, cache selection/force, merging, error handling, and atomic writes.
 
-Synthetic signals stay in memory or temporary test folders. They are not inserted into the real cache or a training CSV. The cache now feeds the synthetic-label demonstration, while training accepts the six feature columns saved with each labeled row. The live bridge still does not look up these features or call GainModel; that deployment connection remains separate.
+Synthetic signals stay in memory or temporary test folders. They are not inserted into the real cache or a training CSV. The cache now feeds the synthetic-label demonstration, while training accepts the six feature columns saved with each labeled row. The live bridge now looks up the current song's cached features and calls GainModel; missing or invalid feature records fall back to presets and cannot be labeled.
 
 
 ## 17. Residual model, provenance, and evaluation
 
 The new offline learning code is [server/model.py](server/model.py). It has no MQTT or audio processing. It accepts numerical labeled rows, predicts four dB gains, and can save/load a local joblib model.
 
-The live bridge still calls its original preset helper. Adding this offline module does not automatically change playback, enable the bridge's karaoke handling, collect labels, or subscribe to model/retrain.
+The later bridge integration now calls this model API, supports the fixed karaoke rule, collects explicit labels, and listens for reload requests on model/retrain. Model fitting and evaluation remain separate offline operations.
 
 ### What the model learns
 
@@ -1133,7 +1140,7 @@ The numerical model API itself does not decide whether supplied rows are genuine
 
 Real-only training defaults to data/model.joblib. If synthetic rows are included and no output is specified, it instead saves data/model_synthetic.joblib. Source metadata is retained in the object. Empty selections fail without saving, and fewer than ten rows produce a clear preset-fallback message.
 
-There is currently no real data/mixes.csv and no real data/model.joblib in this workspace. These commands are ready for after approved real feedback has been collected:
+At implementation time, no real data/mixes.csv or real data/model.joblib existed. The label flow now creates the real CSV after the first accepted user approval. Run these commands after collecting actual approved rows:
 
 ```powershell
 .\.venv\Scripts\python.exe scripts/evaluate_model.py
@@ -1195,6 +1202,141 @@ That workflow was run on December 3. It created the separately labeled CSV and a
 
 tests/test_model.py has 19 cases, including the requested fallback, karaoke, bounds, vector order, linear-rule generalization, and no-song-leakage checks. It also inspects each fitted scaler's actual training statistics and tests baselines/joblib persistence.
 
-tests/test_model_scripts.py has 18 temporary-file cases for filtering, malformed CSV data, explicit synthetic inclusion, safe output paths, count/report formatting, sensitivity labeling, and synthetic generation. All 228 project tests passed.
+tests/test_model_scripts.py has 18 temporary-file cases for filtering, malformed CSV data, explicit synthetic inclusion, safe output paths, count/report formatting, sensitivity labeling, and synthetic generation. The model-only stage passed 228 tests; the live integration brings the full suite to 288.
 
-The next integration is to collect real approved labels, train/evaluate on them, and have the live bridge load the model and song features. The offline model's karaoke rule exists now, but the live bridge still calls its three-mode preset helper. No MQTT subscription, label command, website, model/retrain handler, or live prediction wiring was added by this task.
+The live bridge now loads the model and song features, and the player label command can collect approved rows. The remaining work is to gather genuine human labels, evaluate/train the model on them, and build the website/preparation controls. The reload-only model/retrain handler and live prediction path are documented in section 18.
+
+## 18. Live model selection and label collection
+
+The offline model is now connected to [server/bridge.py](server/bridge.py). The player can send explicit approvals, and the bridge can turn them into real feedback rows. Prediction, validation, file loading, and CSV writing all remain outside the audio callback, whose source was checked to remain unchanged.
+
+### State and event flow
+
+BridgeState holds:
+
+| Field | Meaning |
+| --- | --- |
+| context | Last valid context message, initially unconfirmed. |
+| song | Current folder name from player/status. An empty status song clears it. |
+| playing | Last supplied playing flag, used to recognize normal player restarts. |
+| feature_cache | Validated six-feature records loaded from data/song_features.json. |
+| model | A loaded GainModel or an unfitted fallback. |
+| features_path / model_path / training_path | Fixed local paths; incoming messages cannot choose file destinations. |
+
+The object is passed as Paho userdata. The bridge's MQTT loop processes these callbacks sequentially; it assumes one bridge process owns the feedback CSV.
+
+At startup, reload_files reads the saved cache and data/model.joblib. Invalid feature records are logged and skipped. Missing/malformed files or incompatible models are logged and replaced with safe fallback state. It never substitutes model_synthetic.joblib for the real model path.
+
+No confirmed context is invented for training. Playback can use casual as its initial default, but feedback is rejected until a valid learned-context message has arrived.
+
+```mermaid
+flowchart TD
+    CONTEXT["context/mode"] --> STATE["BridgeState: context + song"]
+    STATUS["player/status"] --> STATE
+    CACHE["Saved song features"] --> CHOOSE["choose_gains"]
+    MODEL["Saved GainModel"] --> CHOOSE
+    STATE --> CHOOSE
+    CHOOSE --> GAINS["mix/gains"]
+    GAINS --> TARGETS["Player: whole target array"]
+    TARGETS --> AUDIO["Existing smoothing, mixing, limiting"]
+    TARGETS --> LABEL["User types label"]
+    LABEL --> EVENT["feedback/label: song + target gains"]
+    EVENT --> VALIDATE["Bridge: strict row validation"]
+    VALIDATE --> CSV["data/mixes.csv, source=real"]
+    CSV --> TRAIN["Offline train_model.py"]
+    TRAIN --> SAVED["data/model.joblib"]
+    SAVED --> RELOAD["model/retrain: reload only"]
+    RELOAD --> MODEL
+```
+
+### How gains are chosen
+
+The pure choose_gains(context, song, cache, model) helper:
+
+1. Returns fixed karaoke gains immediately, without requiring features.
+2. Uses the context preset when the song has no usable saved features or no model object.
+3. Otherwise calls GainModel.predict with that song's own six features.
+
+GainModel still applies its unfitted/fewer-than-ten-row fallback and final clamping. BridgeState.publish_gains also validates the resulting four-field gain object and logs/preserves preset behavior if prediction fails.
+
+Changed context or song causes a gain publication and the existing mode device command. Repeated same-context messages and same-song heartbeats do not continuously overwrite manual adjustments. A normal stopped-to-playing transition refreshes a player that reopens the same folder; bridge reconnects also reassert active state. This is based on received status, not a new player session-ID protocol.
+
+A stopped status retains its song name unless the message clears it. Underrun-count changes alone never cause new gains.
+
+### Pure helpers in server/feedback.py
+
+| Helper | What it checks/builds |
+| --- | --- |
+| song_name | A nonempty folder name rather than a path; optionally maps an empty status string to no song. |
+| song_from_status | The status object contains a valid song field. |
+| features_for_song | Six finite saved features, returned as a separate dictionary. |
+| choose_gains | Fixed/preset/model selection without MQTT or file I/O. |
+| build_label_row | A complete validated CSV row, using server context, message song, saved features, supplied gains, timestamp, and source=real. |
+
+A missing/unusable cache record is safe for playback because presets exist, but it cannot be used for a training label. The feature values associated with a real approval must be known.
+
+### Player label command
+
+The player command loop now accepts label in addition to the existing gain, reset, status, and quit commands. handle_command receives PlayerMQTT.publish_label as a callback; it does not import bridge/file-writing logic.
+
+PlayerMQTT.publish_label:
+
+- Refuses an already-offline send rather than intentionally storing an approval for later.
+- Takes one complete GainState.snapshot of target dB gains.
+- Uses the same folder name that is already included in player/status.
+- Queues feedback/label at QoS 1 with retain=False.
+- Returns whether the request was accepted locally, without waiting for delivery.
+
+The payload is:
+
+```json
+{"song":"song01","gains":{"drums_db":1.0,"bass_db":6.0,"vocals_db":-8.0,"other_db":0.0}}
+```
+
+It contains target dB values, not the smoother's intermediate current values, linear multipliers, or audio samples.
+
+The terminal says Label queued, not Label saved. The bridge may still reject the event; its Saved real feedback log confirms the append. Sending a label never changes the player's current targets.
+
+### Strict label validation
+
+The bridge timestamps receipt in UTC and calls build_label_row. It rejects and logs why when:
+
+- No valid learned context is known, or the context is karaoke.
+- Song/gains structure is missing or malformed.
+- The explicit message song has no complete valid saved feature record.
+- A gain is missing, a string/boolean/nonnumeric value, NaN/infinity, or outside [-24,12].
+- The approval is retained, which would risk replaying an old approval after reconnect.
+
+Gain labels are **rejected rather than clamped** when out of range. Clamping an invalid label would change the user's ground truth. Valid boundary values -24 and +12 are accepted.
+
+The label's song field is authoritative for its feature lookup, even if a previous player/status still names another song. Context and source are server-owned: client-supplied fields cannot replace the bridge's last context or source=real.
+
+A valid row contains exactly the CSV_COLUMNS order already used by train/evaluate. append_label_row creates a missing/empty file with one header, checks an existing header before appending, and handles a missing final newline. It does not append partially validated labels.
+
+No labels are generated automatically from a context change, model prediction, heartbeat, or reload. Only an explicit approval message creates a row. Tests use temporary simulated approvals; no fabricated real feedback was written into the project dataset.
+
+QoS 1 can redeliver messages. Retained-event rejection prevents reconnect replay of a stored label, but the current payload has no unique approval ID for exactly-once deduplication. Each valid received event appends one row.
+
+### Reload-only model/retrain
+
+The confirmed behavior of model/retrain is to reload existing files, not train:
+
+1. Read features and model from their fixed saved paths again.
+2. Reply on model/status with {"trained":bool,"n_rows":int}.
+3. Refresh gains for an active context/song using the reloaded state.
+
+trained means a pipeline is loaded and n_rows >= 10, so learned predictions are enabled. n_rows is the loaded model's training count, not the number of rows currently in mixes.csv. A nine-row saved model reports trained=false,n_rows=9. A missing model reports false,0.
+
+A model may be ready while features for a particular song are absent; that song still uses its preset and cannot be labeled. Missing files do not stop local playback.
+
+Collect labels, run train_model.py separately, then request reload. The reload handler never fits a model, rewrites the artifact, or starts a training subprocess. Synthetic-model metadata, if present in an explicitly supplied local model, is logged as demo-only; no synthetic artifact is silently selected.
+
+### Verification and workflow status
+
+All 288 tests passed. The 33 pure-feedback cases cover feature/song lookup, mode-based selection, row schema, bounds, missing values, nonmutation, and server-owned context/source.
+
+The 43 bridge cases cover all subscriptions, invalid messages, state changes, normal restart handling, prediction fallback, saved-file reload/status replies, strict temporary CSV handling, and a proof that reload does not call fit. Player tests cover the target payload, offline errors, typed command, main-loop wiring, and existing callback behavior.
+
+A local startup-file check can load features and report fallback status without connecting to MQTT. Full live broker/board/audio integration has not been exercised by these tests. No new actual human approval or real trained model is claimed.
+
+The software path is ready for the user to choose a learned context, listen and adjust, type label, inspect bridge acceptance logs, evaluate/train real rows offline, and publish model/retrain to apply the saved model. Website and automatic preparation/retraining controls remain future work.
