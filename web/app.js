@@ -4,6 +4,7 @@
 
   const byId = (id) => document.getElementById(id);
   const stems = ["drums", "bass", "vocals", "other"];
+  const librarySongType = "application/x-adaptive-mixer-song";
   const moods = ["casual", "workout", "focus", "karaoke"];
   const stages = ["uploading", "separating", "analyzing", "ready", "error", "cancelled"];
   const topics = ["library/list", "library/progress", "context/mode", "player/status", "mix/gains", "device/status", "model/status"];
@@ -12,18 +13,20 @@
   const emptySlot = () => ({ phase: "empty", id: null, title: "", source: null, loadSent: false, stage: "", percent: 0, playing: false, position: 0 });
   const state = {
     connected: false, slot: emptySlot(), library: [], mood: null, generation: 0,
-    uploadToken: null, waitingStop: false, cancellation: null, progress: new Map(),
+    uploadToken: null, waitingStop: false, stopRequested: false, cancellation: null, progress: new Map(),
     gains: Object.fromEntries(stems.map((stem) => [stem, 0])), editing: new Set(), dirty: false,
     gainTimer: null, lastGainSend: -Infinity, saveRequested: false, pendingGains: null, changedStems: new Set(),
     deviceSeen: null, rssi: null, draggingSong: false, dragCancelled: false,
   };
   let client = null;
   let libraryButtons = [];
+  let libraryDrag = null;
   let demoSong = 3;
   let demoPosition = 0;
   let demoRows = 12;
   let demoJob = null;
   let modelTimer = null;
+  let stopTimer = null;
 
   // These helpers change text/classes, never markup or inline styling.
   function error(message) {
@@ -33,7 +36,10 @@
   function action(message) { byId("action-message").textContent = message; }
   function titleFor(id) { return state.library.find((song) => song.id === id)?.title || id; }
   function canFill() {
-    return state.connected && state.slot.phase === "empty" && state.uploadToken === null && !state.waitingStop && !state.cancellation;
+    return state.connected && state.slot.phase === "empty" && state.uploadToken === null && !state.cancellation;
+  }
+  function canUpload() {
+    return canFill() && !state.waitingStop;
   }
   function timeText(seconds) {
     const whole = Math.floor(seconds);
@@ -50,17 +56,23 @@
     byId("position").textContent = timeText(slot.position);
     byId("player-state").textContent = slot.phase === "preparing" ? "Preparing" : slot.playing ? "Playing" : slot.phase === "playing" ? "Finished / stopped" : "Idle";
     byId("job-status").textContent = slot.loadSent ? "Waiting for the player…" : slot.phase === "preparing" ? `${slot.stage || "uploading"} · ${Math.round(slot.percent)}%` : "";
-    byId("upload-button").disabled = !canFill();
-    byId("file-input").disabled = !canFill();
+    byId("upload-button").disabled = !canUpload();
+    byId("file-input").disabled = !canUpload();
     byId("eject-button").disabled = slot.phase === "empty";
     byId("gain-controls").disabled = !state.connected;
     byId("save-button").disabled = !state.connected || slot.phase !== "playing" || !state.mood || state.mood === "karaoke" || state.saveRequested;
     byId("retrain-button").disabled = !state.connected || modelTimer !== null;
     byId("save-help").textContent = state.mood === "karaoke" ? "Karaoke uses a fixed rule; saving is disabled." : slot.phase === "playing" ? "Save this balance for the current song and mood." : "Load a song to save a mix. The ESP32 chooses the mood.";
-    byId("slot-help").textContent = !state.connected ? "Connect to the broker to use the radio." : state.waitingStop || state.cancellation || state.uploadToken !== null && slot.phase === "empty" ? "Waiting for eject/cancellation to finish…" : slot.phase === "empty" ? "Ready for one MP3 or one prepared song." : "Eject this song before choosing another.";
+    byId("slot-help").textContent = !state.connected ? "Connect to the broker to use the radio."
+      : state.cancellation || state.uploadToken !== null && slot.phase === "empty" ? "Waiting for upload cancellation to finish..."
+      : slot.phase !== "empty" ? "Eject this song before choosing another."
+      : state.waitingStop ? "Choose a prepared song now. Waiting for the player before a new upload."
+      : "Ready for one MP3 or one prepared song.";
     byId("library").classList.toggle("is-disabled", !canFill());
-    libraryButtons.forEach(({ button, id }) => {
+    libraryButtons.forEach(({ row, button, id }) => {
       button.disabled = !canFill();
+      row.draggable = canFill();
+      button.draggable = canFill();
       button.classList.toggle("is-selected", slot.id === id);
     });
   }
@@ -87,6 +99,12 @@
     } catch (failure) { error(`Could not send ${topic}: ${failure.message}`); return false; }
   }
 
+  function clearLibraryDrag() {
+    if (libraryDrag) libraryDrag.classList.remove("is-dragging");
+    libraryDrag = null;
+    byId("radio").classList.remove("is-drop-target");
+  }
+
   function renderLibrary() {
     // Clone the HTML template so presentation markup remains in index.html.
     const fragment = document.createDocumentFragment();
@@ -96,13 +114,43 @@
       row.querySelector(".library-title").textContent = song.title;
       row.querySelector(".library-id").textContent = song.id;
       button.addEventListener("click", () => selectSong(song));
+      // Dragging the row or its button carries an ID, never an audio file.
+      row.addEventListener("dragstart", (event) => {
+        if (!canFill()) { event.preventDefault(); return; }
+        clearLibraryDrag();
+        libraryDrag = row;
+        row.classList.add("is-dragging");
+        event.dataTransfer.effectAllowed = "copy";
+        event.dataTransfer.setData(librarySongType, song.id);
+      });
+      row.addEventListener("dragend", () => { if (libraryDrag === row) clearLibraryDrag(); });
       fragment.append(row);
-      return { button, id: song.id };
+      return { row, button, id: song.id };
     });
     byId("library-list").replaceChildren(fragment);
     byId("library-empty").textContent = state.library.length ? "" : "No prepared songs yet. Drop an MP3 into the radio.";
     byId("library-empty").classList.toggle("is-hidden", state.library.length > 0);
     render();
+  }
+
+  function finishStopWait() {
+    clearTimeout(stopTimer);
+    stopTimer = null;
+    state.waitingStop = false;
+    state.stopRequested = false;
+  }
+  function waitForStop() {
+    finishStopWait();
+    state.waitingStop = true;
+    state.stopRequested = true;
+    stopTimer = setTimeout(() => {
+      stopTimer = null;
+      state.waitingStop = false;
+      // End the upload interlock, but retain the stop intent for reconnects.
+      error("The player has not confirmed eject. Check that it is running and connected, then try again.");
+      action("Eject confirmation missing.");
+      render();
+    }, 5000);
   }
 
   function selectSong(song) {
@@ -113,7 +161,10 @@
   }
   function requestLoad() {
     const slot = state.slot;
-    if (!state.connected || slot.phase !== "preparing" || !slot.id || slot.loadSent || state.waitingStop) return;
+    if (!state.connected || slot.phase !== "preparing" || !slot.id || slot.loadSent) return;
+    // A new load supersedes the previous stop on this ordered command stream.
+    // Do this for prepared selections AND uploads that have finished processing.
+    finishStopWait();
     slot.loadSent = true;
     render();
     if (!publish("player/cmd", { cmd: "load", song: slot.id })) slot.loadSent = false;
@@ -153,7 +204,7 @@
   }
 
   async function upload(file) {
-    if (!canFill()) return;
+    if (!canUpload()) return;
     if (!file || !/\.mp3$/i.test(file.name) || file.size === 0) { error("Choose one nonempty MP3 file."); return; }
     if (file.size > 100 * 1024 * 1024) { error("The MP3 exceeds the 100 MB upload limit."); return; }
     error(""); action("");
@@ -197,7 +248,7 @@
     if (old.phase === "empty") return;
     state.generation += 1; clearGainWork();
     state.slot = emptySlot();
-    state.waitingStop = true;
+    waitForStop();
     if (old.phase === "preparing" && old.source === "upload" && old.id && !old.loadSent) waitForCancellation(old.id);
     render(); action("Ejected. Waiting for the player to stop.");
     publish("player/cmd", { cmd: "stop" });
@@ -205,6 +256,8 @@
   }
 
   function playerStatus(message) {
+    // Accept the older idle spelling as well as the current song:null contract.
+    if (message && message.song === "") message = { ...message, song: null };
     if (!message || typeof message !== "object" || !(message.song === null || validId(message.song)) || typeof message.playing !== "boolean") throw new Error("invalid player status");
     const position = message.position_s ?? 0;
     if (!Number.isFinite(position) || position < 0) throw new Error("invalid player position");
@@ -212,8 +265,8 @@
       error(`Player: ${message.error}`);
       if (state.slot.phase === "preparing" && state.slot.loadSent && message.song !== state.slot.id) state.slot = emptySlot();
     }
-    if (state.waitingStop) {
-      if (message.song === null) { state.waitingStop = false; action("Radio empty."); }
+    if (state.stopRequested) {
+      if (message.song === null) { finishStopWait(); action("Radio empty."); }
       render(); return; // Late pre-eject heartbeats must not refill the slot.
     }
     if (message.song !== null) {
@@ -334,7 +387,7 @@
   });
 
   byId("dismiss-error").addEventListener("click", () => error(""));
-  byId("upload-button").addEventListener("click", () => { if (canFill()) byId("file-input").click(); });
+  byId("upload-button").addEventListener("click", () => { if (canUpload()) byId("file-input").click(); });
   byId("file-input").addEventListener("change", (event) => { const file = event.target.files[0]; event.target.value = ""; if (file) upload(file); });
   byId("eject-button").addEventListener("click", eject);
   byId("save-button").addEventListener("click", () => {
@@ -351,13 +404,28 @@
 
   // Drop into the empty radio; dropping the slot outside it is an eject gesture.
   const radio = byId("radio");
-  radio.addEventListener("dragover", (event) => { event.preventDefault(); event.dataTransfer.dropEffect = state.draggingSong ? "move" : canFill() ? "copy" : "none"; radio.classList.toggle("is-drop-target", canFill()); });
+  radio.addEventListener("dragover", (event) => {
+    event.preventDefault();
+    const files = Array.from(event.dataTransfer.types || []).includes("Files") || event.dataTransfer.files.length > 0;
+    const accepts = files ? canUpload() : canFill();
+    event.dataTransfer.dropEffect = state.draggingSong ? "move" : accepts ? "copy" : "none";
+    radio.classList.toggle("is-drop-target", accepts);
+  });
   radio.addEventListener("dragleave", (event) => { if (!radio.contains(event.relatedTarget)) radio.classList.remove("is-drop-target"); });
   radio.addEventListener("drop", (event) => {
-    event.preventDefault(); event.stopPropagation(); radio.classList.remove("is-drop-target");
-    if (!canFill()) return;
+    event.preventDefault(); event.stopPropagation();
+    clearLibraryDrag();
+    if (!canFill()) return; // Recheck on drop in case the player filled during a drag.
     const files = event.dataTransfer.files;
+    const songId = event.dataTransfer.getData?.(librarySongType) || "";
+    if (files.length === 0 && songId) {
+      const song = state.library.find((entry) => entry.id === songId);
+      if (!song) { error("That prepared song is no longer in the library."); return; }
+      selectSong(song); // Same one-slot/load path as a click; no HTTP upload.
+      return;
+    }
     if (files.length !== 1) { error("Drop exactly one MP3 into the radio."); return; }
+    if (!canUpload()) { error("The player is still stopping. Choose a prepared song or wait a few seconds before uploading."); return; }
     upload(files[0]);
   });
   byId("song-slot").addEventListener("dragstart", (event) => {
@@ -370,8 +438,9 @@
   document.addEventListener("keydown", (event) => { if (event.key === "Escape") state.dragCancelled = true; });
   document.addEventListener("dragover", (event) => { if (state.draggingSong) { event.preventDefault(); event.dataTransfer.dropEffect = "move"; } });
   document.addEventListener("drop", (event) => {
-    if (state.draggingSong || event.dataTransfer?.files.length) event.preventDefault();
+    if (state.draggingSong || libraryDrag || event.dataTransfer?.files.length) event.preventDefault();
     if (state.draggingSong && !radio.contains(event.target)) { state.draggingSong = false; eject(); }
+    if (libraryDrag) clearLibraryDrag();
   });
   byId("song-slot").addEventListener("dragend", (event) => {
     byId("song-slot").classList.remove("is-dragging");
@@ -439,7 +508,7 @@
       client.on("connect", () => {
         connected(true, "Connected");
         client.subscribe(topics, { qos: 1 }, (failure) => { if (failure) error(`Subscription failed: ${failure.message}`); });
-        if (state.waitingStop) publish("player/cmd", { cmd: "stop" });
+        if (state.stopRequested) { waitForStop(); publish("player/cmd", { cmd: "stop" }); }
         if (state.cancellation) publish("library/cancel", "");
         if (state.slot.phase === "preparing" && (state.slot.source === "library" || state.progress.get(state.slot.id)?.stage === "ready")) requestLoad();
       });

@@ -102,3 +102,6 @@
 | 2026-12-04 | tests/test_stem_player.py | Verified actual main-loop remote-label wiring reaches the typed command handler; 30 cases total. | Pending your review. |
 | 2026-12-04 | PROJECT_DOCUMENTATION.md | Documented service setup, raw upload contract, ID/title files, process/thread roles, ready lists, cancellation, bridge cache reload, remote labels, and 419 passing tests. | Pending your review. |
 | 2026-12-04 | AI_USAGE.md | Recorded all eleven files assisted during library-service and remote-label implementation. | Pending your review. |
+| 2026-12-04 | web/README.md | Documented the required separately running idle player, explained broker connection versus player availability, and recorded actual local MQTT stop confirmations after starting the missing process. | Pending your review. |
+| 2026-12-04 | PROJECT_DOCUMENTATION.md | Recorded the runtime eject diagnosis, player startup/lifecycle, and two fresh live idle-stop status messages (27.2 ms and 24.6 ms), without changing source, firmware, models, or project data. | Pending your review. |
+| 2026-12-04 | AI_USAGE.md | Recorded the three documentation files assisted during live eject diagnosis and recovery. | Pending your review. |

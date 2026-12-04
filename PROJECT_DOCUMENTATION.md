@@ -1529,3 +1529,18 @@ player/commands.py also accepts {"cmd":"label"}. PlayerMQTT validates/enqueues i
 The library tests cover pure helpers, real loopback HTTP uploads/static serving, exact body saving, error codes, early EOF, title preservation/atomic writes, one-job concurrency, player gating, configured subprocess arguments, asynchronous 202 responses, stderr progress/fallback, subprocess failures, cancellation races/cleanup, retained lists, Paho reconnects, and CLI startup/cleanup. Demucs and the analyzer are simulated in service tests. Existing numerical feature tests still exercise the real feature implementation. New parser/player tests prove the remote label stays queued until the main loop and shares the typed-command path.
 
 Library-service verification: `.\.venv\Scripts\python.exe -m pytest -v` completed with **419 passed in 16.64s** (Python 3.11.15). This includes 71 library cases and four new remote-label cases. Rejected HTTP requests send their JSON response and briefly drain arriving bytes before closing, preserving error responses on Windows without saving a rejected upload. No actual Demucs job, live-broker test, model training, or real project-data update was performed.
+
+
+### Live eject confirmation: required player process
+
+A live diagnostic on December 4, 2026 found the local MQTT listeners and library service running, but no stem_player.py process. A read-only subscription received no player/status heartbeats. The library service can still publish a retained ready-song list and serve the website in this state, so a visible catalog and a Connected browser indicator do not prove the audio player is available.
+
+The library service is not a process supervisor: it does not start the player. Run the following separately and keep it running alongside the broker/library service:
+
+```powershell
+.\.venv\Scripts\python.exe player/stem_player.py --broker localhost
+```
+
+Without a positional stem folder, the player starts idle and opens no audio device until a load command succeeds. It subscribes to player/cmd, handles stop in its normal loop, unloads the song, and publishes player/status with song=null, playing=false, position_s=0.0, and the underrun count. Stop is valid while already idle too.
+
+Starting the missing idle player restored live status. Two diagnostic stop commands each produced a new idle status message, observed after 27.2 ms and 24.6 ms. These checks used the actual local broker, excluded earlier heartbeat messages, and loaded no audio. No player source or MQTT contract change was needed for this runtime fault. The website's bounded wait remains a fallback for a missing/disconnected player; it is not needed for normal stop confirmation while the player is running.

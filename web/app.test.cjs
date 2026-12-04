@@ -315,3 +315,216 @@ test("demo preparation can be ejected without its old timers restarting the song
   assert.equal(ui.el("upload-button").disabled, false);
   assert.equal(ui.connections.length, 0); assert.equal(ui.fetches.length, 0);
 });
+
+
+// Native DataTransfer keeps computer files separate from the private library-ID payload.
+function songTransfer(files = []) {
+  const values = new Map();
+  return { files, effectAllowed: "none", dropEffect: "none",
+    setData: (type, value) => values.set(type, value), getData: (type) => values.get(type) || "" };
+}
+
+test("dragging a library row into the empty radio loads its ID without uploading", () => {
+  const ui = live(); const row = ui.el("library-list").children[1];
+  const transfer = songTransfer();
+  assert.equal(row.draggable, true); assert.equal(ui.buttons()[1].draggable, true);
+  row.fire("dragstart", { dataTransfer: transfer });
+  assert.equal(row.classList.contains("is-dragging"), true);
+  assert.equal(transfer.effectAllowed, "copy");
+  assert.equal(transfer.getData("application/x-adaptive-mixer-song"), "song02");
+  ui.el("radio").fire("dragover", { dataTransfer: transfer });
+  assert.equal(transfer.dropEffect, "copy");
+  assert.equal(ui.el("radio").classList.contains("is-drop-target"), true);
+  ui.el("radio").fire("drop", { dataTransfer: transfer });
+  assert.deepEqual(ui.publications("player/cmd")[0].payload, { cmd: "load", song: "song02" });
+  assert.equal(ui.publications("player/cmd").length, 1);
+  assert.equal(ui.fetches.length, 0);
+  assert.equal(ui.el("radio").dataset.state, "preparing");
+  assert.equal(row.classList.contains("is-dragging"), false);
+  assert.equal(ui.el("radio").classList.contains("is-drop-target"), false);
+});
+
+test("demo library dragging loads directly without a broker or upload", () => {
+  const ui = app({ demo: true }); const transfer = songTransfer();
+  ui.el("library-list").children[0].fire("dragstart", { dataTransfer: transfer });
+  ui.el("radio").fire("drop", { dataTransfer: transfer });
+  assert.equal(ui.el("radio").dataset.state, "playing");
+  assert.match(ui.el("now-playing").textContent, /song01/);
+  assert.equal(ui.connections.length, 0); assert.equal(ui.fetches.length, 0);
+});
+
+test("canceling a library drag clears source/over classes without loading or ejecting", () => {
+  const ui = live(); const row = ui.el("library-list").children[0];
+  const transfer = songTransfer();
+  row.fire("dragstart", { dataTransfer: transfer });
+  ui.el("radio").fire("dragover", { dataTransfer: transfer });
+  ui.el("radio").fire("dragleave", { relatedTarget: new Element() });
+  assert.equal(ui.el("radio").classList.contains("is-drop-target"), false);
+  row.fire("dragend");
+  assert.equal(row.classList.contains("is-dragging"), false);
+  row.fire("dragstart", { dataTransfer: transfer });
+  ui.document.fire("drop", { target: new Element(), dataTransfer: transfer });
+  assert.equal(row.classList.contains("is-dragging"), false);
+  assert.equal(ui.el("radio").dataset.state, "empty");
+  assert.equal(ui.publications("player/cmd").length, 0);
+});
+
+for (const phase of ["preparing", "playing"]) test(`library drags and all drops are blocked while ${phase}`, () => {
+  const ui = live(); ui.buttons()[0].click();
+  if (phase === "playing") ui.message("player/status", player("song01"));
+  const row = ui.el("library-list").children[1], transfer = songTransfer();
+  let prevented = false;
+  row.fire("dragstart", { dataTransfer: transfer, preventDefault() { prevented = true; } });
+  assert.equal(prevented, true); assert.equal(row.draggable, false);
+  transfer.setData("application/x-adaptive-mixer-song", "song02");
+  ui.el("radio").fire("dragover", { dataTransfer: transfer });
+  assert.equal(transfer.dropEffect, "none");
+  assert.equal(ui.el("radio").classList.contains("is-drop-target"), false);
+  ui.el("radio").fire("drop", { dataTransfer: transfer });
+  drop(ui);
+  assert.equal(ui.publications("player/cmd").length, 1);
+  assert.equal(ui.fetches.length, 0);
+});
+
+test("the radio rechecks occupancy if a song starts during a library drag", () => {
+  const ui = live(); const transfer = songTransfer();
+  const row = ui.el("library-list").children[0];
+  row.fire("dragstart", { dataTransfer: transfer });
+  ui.message("player/status", player("song02"));
+  ui.el("radio").fire("drop", { dataTransfer: transfer });
+  assert.match(ui.el("now-playing").textContent, /song02/);
+  assert.equal(ui.publications("player/cmd").length, 0);
+  assert.equal(ui.fetches.length, 0);
+  assert.equal(row.classList.contains("is-dragging"), false);
+});
+
+test("library drops accept only IDs still present in the validated ready list", () => {
+  const ui = live();
+  for (const id of ["../outside", "unknown", "song01\n"]) {
+    const transfer = songTransfer(); transfer.setData("application/x-adaptive-mixer-song", id);
+    ui.el("radio").fire("drop", { dataTransfer: transfer });
+  }
+  assert.equal(ui.el("radio").dataset.state, "empty");
+  assert.equal(ui.publications("player/cmd").length, 0);
+  assert.equal(ui.fetches.length, 0);
+});
+
+test("a computer file drop retains the raw upload path even if other drag data exists", async () => {
+  const ui = live({ fetchImpl: async () => response(202, { id: "song06" }) });
+  const file = { name: "From disk.mp3", size: 30 }, transfer = songTransfer([file]);
+  transfer.setData("application/x-adaptive-mixer-song", "song01");
+  ui.el("radio").fire("drop", { dataTransfer: transfer }); await settle();
+  assert.equal(ui.fetches.length, 1);
+  assert.equal(ui.fetches[0][1].body, file);
+  assert.equal(ui.publications("player/cmd").length, 0);
+});
+
+
+function dragPrepared(ui, index) {
+  const transfer = songTransfer();
+  ui.el("library-list").children[index].fire("dragstart", { dataTransfer: transfer });
+  ui.el("radio").fire("drop", { dataTransfer: transfer });
+}
+function dragOut(ui) {
+  const transfer = songTransfer();
+  ui.el("song-slot").fire("dragstart", { dataTransfer: transfer });
+  ui.document.fire("drop", { target: new Element(), dataTransfer: transfer });
+  ui.el("song-slot").fire("dragend", { clientX: 900, clientY: 900 });
+}
+
+test("live prepared-song dragging can repeat after eject without an idle acknowledgment", () => {
+  const ui = live();
+  for (let cycle = 0; cycle < 5; cycle++) {
+    const index = [0, 1, 0, 0, 1][cycle], id = prepared[index].id;
+    assert.equal(ui.buttons()[index].draggable, true, `cycle ${cycle + 1} should accept a new drag`);
+    dragPrepared(ui, index);
+    assert.deepEqual(ui.publications("player/cmd").at(-1).payload, { cmd: "load", song: id });
+    ui.message("player/status", player(id));
+    dragOut(ui);
+    assert.equal(ui.el("radio").dataset.state, "empty");
+    assert.deepEqual(ui.publications("player/cmd").at(-1).payload, { cmd: "stop" });
+    // Intentionally lose song:null, like a delayed/missing live QoS 0 heartbeat.
+  }
+  assert.equal(ui.publications("player/cmd").length, 10);
+  assert.equal(ui.fetches.length, 0);
+});
+
+test("a missing eject acknowledgment has bounded waiting instead of locking uploads forever", () => {
+  const ui = live(); load(ui); dragOut(ui);
+  assert.equal(ui.el("upload-button").disabled, true);
+  ui.message("player/status", player("song01"));
+  assert.equal(ui.el("radio").dataset.state, "empty");
+  ui.time.tick(5000);
+  assert.equal(ui.el("upload-button").disabled, false);
+  assert.doesNotMatch(ui.el("slot-help").textContent, /Waiting for eject/);
+  assert.match(ui.el("error-message").textContent, /not confirmed|not confirm/);
+  ui.message("player/status", player("song01"));
+  assert.equal(ui.el("radio").dataset.state, "empty");
+});
+
+test("legacy empty-string idle status completes eject", () => {
+  const ui = live(); load(ui); dragOut(ui);
+  ui.message("player/status", player("", false));
+  assert.equal(ui.el("upload-button").disabled, false);
+  assert.equal(ui.el("error-message").textContent, "");
+});
+
+test("a new load cancels the previous stop wait and ignores its delayed idle status", () => {
+  const ui = live(); load(ui); dragOut(ui); dragPrepared(ui, 1);
+  assert.deepEqual(ui.publications("player/cmd").at(-1).payload, { cmd: "load", song: "song02" });
+  ui.message("player/status", player(null, false));
+  assert.equal(ui.el("radio").dataset.state, "preparing");
+  ui.time.tick(5000);
+  assert.equal(ui.el("error-message").textContent, "");
+  ui.message("player/status", player("song02"));
+  assert.equal(ui.el("radio").dataset.state, "playing");
+});
+
+test("a genuine upload cancellation still blocks selection until the job settles", async () => {
+  const ui = live({ fetchImpl: async () => response(202, { id: "song06" }) });
+  drop(ui); await settle(); dragOut(ui);
+  assert.equal(ui.buttons()[0].disabled, true);
+  dragPrepared(ui, 0);
+  assert.equal(ui.publications("player/cmd").filter((item) => item.payload.cmd === "load").length, 0);
+  ui.message("library/progress", { id: "song06", stage: "cancelled", percent: 0 });
+  assert.equal(ui.buttons()[0].disabled, false);
+  dragPrepared(ui, 0);
+  assert.deepEqual(ui.publications("player/cmd").at(-1).payload, { cmd: "load", song: "song01" });
+});
+
+test("reconnecting after selecting the next song never retries the previous eject", () => {
+  const ui = live(); load(ui); dragOut(ui); dragPrepared(ui, 1);
+  ui.emit("close"); ui.connect(); ui.time.tick(5000);
+  assert.equal(ui.publications("player/cmd").filter((item) => item.payload.cmd === "stop").length, 1);
+  assert.equal(ui.el("radio").dataset.state, "preparing");
+  assert.equal(ui.el("error-message").textContent, "");
+});
+
+
+test("a late reconnect retries an unconfirmed stop after the upload wait expires", () => {
+  const ui = live(); load(ui); ui.emit("close"); dragOut(ui);
+  ui.time.tick(5000);
+  assert.equal(ui.publications("player/cmd").filter((item) => item.payload.cmd === "stop").length, 0);
+  ui.connect();
+  assert.equal(ui.publications("player/cmd").at(-1).payload.cmd, "stop");
+  ui.message("player/status", player(null, false));
+  assert.equal(ui.el("upload-button").disabled, false);
+  dragPrepared(ui, 1);
+  assert.deepEqual(ui.publications("player/cmd").at(-1).payload, { cmd: "load", song: "song02" });
+  ui.time.tick(5000);
+  assert.equal(ui.el("radio").dataset.state, "preparing");
+});
+
+
+test("an upload after an unconfirmed eject also clears the old stop intent when ready", async () => {
+  const ui = live({ fetchImpl: async () => response(202, { id: "song06" }) });
+  load(ui); dragOut(ui); ui.time.tick(5000);
+  drop(ui); await settle();
+  ui.message("library/progress", { id: "song06", stage: "ready", percent: 100 });
+  assert.deepEqual(ui.publications("player/cmd").at(-1).payload, { cmd: "load", song: "song06" });
+  ui.message("player/status", player("song06"));
+  assert.equal(ui.el("radio").dataset.state, "playing");
+  ui.emit("close"); ui.connect();
+  assert.equal(ui.publications("player/cmd").filter((item) => item.payload.cmd === "stop").length, 1);
+  assert.equal(ui.el("error-message").textContent, "");
+});
