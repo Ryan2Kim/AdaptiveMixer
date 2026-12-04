@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Adaptive Mixer</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="style.css">
+  <script src="vendor/mqtt.min.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="page-header">
+    <div><h1>Adaptive Mixer</h1><p>One song. Four stems. Your mix.</p></div>
+    <p id="connection-status" class="connection" role="status"><span class="status-dot" aria-hidden="true"></span><span id="connection-text">Connecting…</span></p>
+  </header>
+
+  <p id="demo-notice" class="notice is-hidden">Demo mode: no uploads, broker, or audio playback. The simulated ESP32 changes mood every 20 seconds.</p>
+  <div id="error-notice" class="notice error is-hidden" role="alert"><p id="error-message"></p><button id="dismiss-error" type="button">Dismiss</button></div>
+
+  <section class="system-status" aria-label="System status">
+    <p>Mood <strong id="current-mood">Waiting for ESP32</strong></p>
+    <p>ESP32 <strong id="device-status">Offline</strong> <span id="device-rssi">—</span></p>
+    <p>Model <strong id="model-summary">No status received</strong></p>
+  </section>
+
+  <div class="workspace">
+    <main id="radio" class="radio" data-state="empty" aria-labelledby="radio-heading">
+      <div class="section-heading"><h2 id="radio-heading">Radio</h2><button id="eject-button" type="button" disabled>Eject</button></div>
+      <article id="song-slot" class="song-slot" draggable="true" tabindex="0" aria-label="Song slot. Drag a loaded song outside the radio to eject it.">
+        <div class="empty-state"><h3>No song loaded</h3><p>Drop one MP3 here, choose a file, or select a prepared song.</p></div>
+        <div class="occupied-state">
+          <h3 id="now-playing">No song loaded</h3>
+          <p><strong id="player-state">Idle</strong> · <span id="position">0:00</span></p>
+          <p id="job-status" role="status"></p>
+          <p class="muted">Drag this song outside the radio to eject.</p>
+        </div>
+      </article>
+      <div class="upload-controls">
+        <button id="upload-button" type="button" disabled>Choose an MP3</button>
+        <input id="file-input" class="file-input" type="file" accept=".mp3,audio/mpeg" tabindex="-1" aria-label="Choose one MP3" disabled>
+        <p id="slot-help" class="muted" role="status">Waiting for a connection.</p>
+      </div>
+
+      <section class="mixer" aria-labelledby="mixer-heading">
+        <h2 id="mixer-heading">Stem gains</h2>
+        <fieldset id="gain-controls" disabled>
+          <legend class="visually-hidden">Adjust each stem from minus 24 to plus 12 decibels</legend>
+          <div id="drums-row" class="gain-row"><label for="drums-gain">Drums</label><input id="drums-gain" type="range" min="-24" max="12" step="0.5" value="0"><output id="drums-value" for="drums-gain">0.0 dB</output></div>
+          <div id="bass-row" class="gain-row"><label for="bass-gain">Bass</label><input id="bass-gain" type="range" min="-24" max="12" step="0.5" value="0"><output id="bass-value" for="bass-gain">0.0 dB</output></div>
+          <div id="vocals-row" class="gain-row"><label for="vocals-gain">Vocals</label><input id="vocals-gain" type="range" min="-24" max="12" step="0.5" value="0"><output id="vocals-value" for="vocals-gain">0.0 dB</output></div>
+          <div id="other-row" class="gain-row"><label for="other-gain">Other</label><input id="other-gain" type="range" min="-24" max="12" step="0.5" value="0"><output id="other-value" for="other-gain">0.0 dB</output></div>
+        </fieldset>
+        <div class="actions"><button id="save-button" type="button" disabled>Save this mix</button><button id="retrain-button" type="button" disabled>Retrain</button></div>
+        <p id="save-help" class="muted">Load a song to save a mix. The ESP32 chooses the mood.</p>
+        <p id="action-message" role="status"></p>
+      </section>
+    </main>
+
+    <aside id="library" class="library" aria-labelledby="library-heading">
+      <h2 id="library-heading">Prepared songs</h2>
+      <p class="muted">Select one when the radio is empty.</p>
+      <p id="library-empty">Waiting for the library…</p>
+      <ul id="library-list" class="library-list"></ul>
+      <template id="library-row"><li><button class="library-song" type="button"><span class="library-title"></span><span class="library-id muted"></span></button></li></template>
+    </aside>
+  </div>
+
+  <footer><p>Audio stays in the Python player. <a href="?demo=1">Try the broker-free demo</a> · <a href="?">Live mode</a></p></footer>
+  <noscript>This mixer needs JavaScript enabled.</noscript>
+</body>
+</html>
