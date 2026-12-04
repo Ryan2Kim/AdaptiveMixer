@@ -151,7 +151,7 @@ def test_failed_connection_attempt_is_logged(client, state, caplog):
     assert "connection attempt failed" in caplog.text
 
 
-def test_song_change_selects_model_and_heartbeats_do_not_reset_gains(client, state):
+def test_song_change_selects_model_and_heartbeats_do_not_reset_gains(client, state, caplog):
     """Only a changed song/context should publish, so status cannot undo manual gains."""
     state.context = "workout"
     state.model = Mock(spec=GainModel)
@@ -166,9 +166,21 @@ def test_song_change_selects_model_and_heartbeats_do_not_reset_gains(client, sta
     bridge.on_message(client, state, message)
     bridge.on_message(client, state, SimpleNamespace(topic="context/mode", payload=b"workout"))
     client.publish.assert_not_called()
+    # Changing between prepared songs must use the new song's own features.
+    state.feature_cache["song02"] = {**state.feature_cache["song01"], "tempo_bpm": 90}
+    state.model.predict.return_value = dict(zip(GAIN_KEYS, [3, 4, -5, 1]))
+    message.payload = b'{"song":"song02"}'
+    bridge.on_message(client, state, message)
+    state.model.predict.assert_called_with("workout", state.feature_cache["song02"])
+    assert state.song == "song02"
+    assert json.loads(client.publish.call_args_list[0].args[1])["bass_db"] == 4
+    client.publish.reset_mock()
+    state.model.predict.reset_mock()
     message.payload = b'{"song":"unknown"}'
     bridge.on_message(client, state, message)
     assert json.loads(client.publish.call_args_list[0].args[1]) == preset_gains("workout")
+    state.model.predict.assert_not_called()
+    assert "missing" in caplog.text and "unknown" in caplog.text and "workout preset" in caplog.text
 
 
 @pytest.mark.parametrize("payload", [b"{", b"null", b"[]", b"{}", b'{"song":42}', b"\xff"])
@@ -302,3 +314,47 @@ def test_same_song_player_restart_receives_gains_once(client, state):
     client.publish.reset_mock()
     bridge.on_message(client, state, message)
     client.publish.assert_not_called()
+
+
+@pytest.mark.parametrize("playing", [False, True])
+def test_null_song_clears_tracking_without_selecting_or_publishing(client, state, monkeypatch, playing):
+    """Idle status clears the remembered song without a lookup, even with playing=true."""
+    state.context, state.song, state.playing = "workout", "song01", False
+    choose = Mock(side_effect=AssertionError("idle status must not select gains"))
+    monkeypatch.setattr(bridge, "choose_gains", choose)
+    message = SimpleNamespace(topic="player/status", payload=json.dumps({"song": None, "playing": playing}).encode())
+    bridge.on_message(client, state, message)
+    bridge.on_message(client, state, message)
+    assert state.song is None
+    assert state.playing is playing
+    choose.assert_not_called()
+    client.publish.assert_not_called()
+
+
+def test_song_is_remembered_until_context_arrives(client, state):
+    """An early song update waits for a known context, which then uses the remembered song."""
+    state.model = Mock(spec=GainModel)
+    state.model.predict.return_value = dict(zip(GAIN_KEYS, [1, 2, -3, 0]))
+    bridge.on_message(client, state, SimpleNamespace(topic="player/status", payload=b'{"song":"song01","playing":true}'))
+    assert state.song == "song01" and state.context is None
+    state.model.predict.assert_not_called()
+    client.publish.assert_not_called()
+    bridge.on_message(client, state, SimpleNamespace(topic="context/mode", payload=b"focus"))
+    state.model.predict.assert_called_once_with("focus", state.feature_cache["song01"])
+    assert json.loads(client.publish.call_args_list[0].args[1]) == dict(zip(GAIN_KEYS, [1, 2, -3, 0]))
+
+
+@pytest.mark.parametrize("song", ["song01", "unknown"])
+def test_song_change_keeps_karaoke_fixed_without_feature_lookup(client, state, monkeypatch, caplog, song):
+    """Karaoke uses its fixed rule even when the new song has no cached features."""
+    state.context = "karaoke"
+    state.model = Mock(spec=GainModel)
+    lookup = Mock(side_effect=AssertionError("karaoke must not look up features"))
+    monkeypatch.setattr("server.feedback.features_for_song", lookup)
+    message = SimpleNamespace(topic="player/status", payload=json.dumps({"song": song, "playing": True}).encode())
+    bridge.on_message(client, state, message)
+    assert state.song == song
+    assert json.loads(client.publish.call_args_list[0].args[1]) == preset_gains("karaoke")
+    state.model.predict.assert_not_called()
+    lookup.assert_not_called()
+    assert not caplog.records

@@ -108,6 +108,8 @@ class BridgeState:
     def publish_gains(self, client):
         """Choose the current song's gains, preserving casual playback before context arrives."""
         context = self.context or "casual"
+        if self.song is not None and context != "karaoke" and self.song not in self.feature_cache:
+            LOGGER.warning("Saved features are missing for song %r; using %s preset", self.song, context)
         try:
             gains = validate_gains(choose_gains(context, self.song, self.feature_cache, self.model))
             if gains is None:
@@ -184,7 +186,9 @@ def on_message(client, state, message):
                 state.playing = playing
             if song != state.song or restarted:
                 state.song = song
-                state.publish_gains(client)
+                # Remember idle/song updates, but only select gains for a song with a context.
+                if song is not None and state.context is not None:
+                    state.publish_gains(client)
         elif message.topic == "feedback/label":
             if getattr(message, "retain", False):
                 raise ValueError("retained labels are rejected to avoid replaying old approvals")

@@ -23,7 +23,11 @@ WebSockets, no Flask) shows and controls everything.
 - mix/gains        bridge -> player: {"drums_db":0,"bass_db":0,"vocals_db":0,"other_db":0}
 - player/status    player -> all: {"song":"","playing":true,"position_s":0,"underruns":0}
 - player/features  player -> website: level meters and spectrum bins, ~5 Hz
-- player/cmd       website -> player: {"action":"play","song":"song01"} | pause | stop
+- `player/cmd` (website → player; QoS 1; JSON)
+  - `{"cmd":"load","song":"song05"}`: load stems from stems/htdemucs/song05 and start playing
+  - `{"cmd":"stop"}`: stop audio and unload the song (the radio eject)
+  The player can start with no song (idle). `player/status` then reports
+  `{"song":null,"playing":false,...}`. Song ids must match ^[A-Za-z0-9_-]+$.
 - library/list     bridge -> website (retained): [{"id":"song01","title":"","state":
                    "not_prepared|preparing|ready"}]
 - library/prepare  website -> bridge: {"song":"song01"} (runs Demucs in the background)
@@ -35,6 +39,12 @@ WebSockets, no Flask) shows and controls everything.
 - Python uses paho-mqtt 2.x (CallbackAPIVersion.VERSION2), subscribes in on_connect.
 - Incoming messages are untrusted: validate, clamp gains to [-24, +12] dB, log and
   ignore anything malformed.
+  - `player/cmd` also accepts `{"cmd":"label"}`: same as typing `label` in the player (publishes feedback/label with the current gains)
+- `library/progress` (library service → website; JSON): {"id","stage":"uploading|separating|analyzing|ready|error|cancelled","percent":0-100,"error"}
+- `library/list` (retained): [{"id":"song05","title":"My Song","ready":true}]
+- `library/cancel` (website → library service): kills the running Demucs job
+- HTTP on port 8000 (library service): serves web/, and POST /upload?name=<file>.mp3 takes the raw file body and replies 202 {"id"} immediately. Returns 409 if a song is playing or a job is running; 413 if over 100 MB; 400 if not .mp3.
+- Website sliders publish mix/gains directly; "Save this mix" sends player/cmd label.
 
 # Model
 - Learned contexts: casual, workout, focus. Karaoke is a fixed rule: vocals -24 dB,

@@ -1,6 +1,6 @@
 # Adaptive Mixer: Project Walkthrough
 
-Updated: December 3, 2026. This guide describes the files currently in the repository and the work completed so far. Read it alongside the source code when preparing to explain the project.
+Updated: December 4, 2026. This guide describes the files currently in the repository and the work completed so far. Read it alongside the source code when preparing to explain the project.
 
 ## Contents
 
@@ -22,6 +22,8 @@ Updated: December 3, 2026. This guide describes the files currently in the repos
 16. [Offline song features and cache](#16-offline-song-features-and-cache)
 17. [Residual model, provenance, and evaluation](#17-residual-model-provenance-and-evaluation)
 18. [Live model selection and label collection](#18-live-model-selection-and-label-collection)
+19. [Remote song loading, stopping, and idle mode](#19-remote-song-loading-stopping-and-idle-mode)
+20. [HTTP library service and preparation jobs](#20-http-library-service-and-preparation-jobs)
 
 ## 1. What the project does
 
@@ -40,7 +42,7 @@ The code currently implements the local playback foundation:
 - Compute six offline features from prepared stems and cache numeric results per song.
 - Test these behaviors using small generated arrays, temporary WAV files, simulated audio streams, and fake MQTT clients.
 
-The server now includes a model-aware MQTT bridge: it remembers context and song, selects fixed/preset/learned gains, publishes four dB gains and a device command, and saves explicitly approved label rows. The player now subscribes to those gains in a Paho background thread while keeping terminal commands available. It also publishes song, playing, and underrun status about once per second. ESP32 firmware source now supports both hardware stages and RSSI telemetry, but has not been built or flashed during this work. The offline residual-model API, baselines, and song-held-out evaluation now exist. The bridge loads the saved feature/model files and collects label approvals. Real feedback collection by the user, training/evaluation on those rows, and the browser website remain to be carried out.
+The server now includes a model-aware MQTT bridge: it remembers context and song, selects fixed/preset/learned gains, publishes four dB gains and a device command, and saves explicitly approved label rows. The player now subscribes to those gains in a Paho background thread while keeping terminal commands available. It also accepts remote load/stop commands, can start idle, and publishes song, playing, position, underruns, and optional error status about once per second. ESP32 firmware source now supports both hardware stages and RSSI telemetry, but has not been built or flashed during this work. The offline residual-model API, baselines, and song-held-out evaluation now exist. The bridge loads the saved feature/model files and collects label approvals. The HTTP library service now accepts raw MP3 uploads and runs Demucs plus feature extraction in background jobs. Real feedback collection, training/evaluation on those rows, and the browser website remain user/future work.
 
 ## 2. Work completed so far
 
@@ -58,10 +60,12 @@ The dates below follow the development records in `AI_USAGE.md`.
 | Offline features, December 3 | Added pure numerical helpers, a cached batch extractor, synthetic-signal tests, and data/song_features.json for five local songs. | Gives future model/feedback code reusable song descriptors without processing audio in the playback callback. |
 | Residual model and evaluation, December 3 | Added GainModel, CSV source guards, training/evaluation scripts, baselines, and a separately labeled synthetic generator/demo. | Tests the offline learning path without claiming real-feedback performance or changing the live bridge. |
 | Live model and label flow, December 3 | Connected saved features/models to bridge state, added strict feedback row logging and the typed label command, and made model/retrain reload saved files with a status reply. | Completes the software approval-to-CSV path while keeping fitting separate from reload and all I/O outside the audio callback. |
+| Remote song commands, December 4 | Added JSON validation, worker loading, atomic replacement, idle startup, stop/unload, position/error status, and tests. | Lets future website controls select prepared songs without blocking audio or MQTT. |
+| Library service, December 4 | Added HTTP raw uploads/static serving, safe IDs/titles, one-job/player gating, subprocess preparation, cancellation, retained ready lists, and remote labels. | Connects a future website upload button to the existing offline preparation pipeline. |
 | Current supporting files | The repository also contains `pytest.ini` and an empty `data/LICENSES.md`. | Test discovery is configured; the license-notes file still needs content. |
 | This guide, November 29 | Documents the current implementation, its connections, and planned extensions. | Provides a study and presentation reference. |
 
-Five local song folders, `song01` through `song05`, currently exist under `stems/htdemucs/`. The repository contains a checker and player, but no script that runs Demucs itself. The exact separation command used to produce those files is not recorded in the current source files.
+Five local song folders, `song01` through `song05`, currently exist under `stems/htdemucs/`. The checker/player use those stems. The new library service runs Demucs for future uploaded MP3s; it was not used to generate or modify these existing local songs during implementation.
 
 ## 3. Every file and folder
 
@@ -86,12 +90,18 @@ Ignore rules do not remove files that Git already tracks. Also, ignoring `stems/
 | [scripts/check_stems.py](scripts/check_stems.py) | Reads metadata for the four required WAV files in every song folder and reports problems. |
 | [player/mixer.py](player/mixer.py) | Implements dB conversion, a soft limiter, gain smoothing, and stereo mixing with NumPy. |
 | [player/stem_player.py](player/stem_player.py) | Loads a song, runs the audio callback, handles terminal commands, and starts/stops MQTT control. GainState safely shares complete target arrays. |
-| [player/mqtt_control.py](player/mqtt_control.py) | Owns PlayerMQTT: background gain input, label event output, reconnect subscriptions, main-thread status timing, and network cleanup. |
+| [player/mqtt_control.py](player/mqtt_control.py) | Owns PlayerMQTT: gain/command input, label output, reconnect subscriptions, main-thread status timing, and cleanup. |
+| [player/commands.py](player/commands.py) | Standard-library-only song-ID and load/stop/label JSON validation; no audio or MQTT imports. |
+| [player/playback.py](player/playback.py) | Loader worker, queues, current session, stream lifecycle, progress/status snapshots, and stop/unload. |
+| [tests/test_commands.py](tests/test_commands.py) | Exact allowed ID alphabet, load/stop parsing, and malformed-message errors. |
+| [tests/test_playback.py](tests/test_playback.py) | Temporary WAV/fake-device tests for worker loading, replacement, cancellation, errors, EOF, and releasing arrays. |
 | [tests/test_check_stems.py](tests/test_check_stems.py) | Uses standard-library unittest, temporary WAV files, and captured output to check metadata validation and return codes. |
 | [tests/test_mixer.py](tests/test_mixer.py) | Uses pytest and generated arrays to check the mixer math without audio hardware. |
 | [tests/test_stem_player.py](tests/test_stem_player.py) | Uses pytest, temporary WAV files, simulated streams, and fake MQTT control to check loading, commands, callback output, polling, broker options, and cleanup. |
 | [tests/test_player_mqtt.py](tests/test_player_mqtt.py) | Checks JSON gain input, concurrent complete-array updates, snapshots that do not wait on writer locks, status timing, reconnects, and network cleanup. |
 | [server/presets.py](server/presets.py) | Stores the three starting context presets and validates four-field dB gain dictionaries using only Python's standard library. |
+| [server/library_service.py](server/library_service.py) | Standard-library/Paho HTTP and MQTT service: raw upload saving, safe IDs, title metadata, subprocess preparation, progress/cancellation, and retained ready lists. |
+| [tests/test_library.py](tests/test_library.py) | Pure helpers plus temporary-root HTTP, fake-subprocess, cancellation, concurrency, startup, and MQTT checks. |
 | [server/bridge.py](server/bridge.py) | Loads features/model, remembers context/song/playback state, chooses gains, appends validated real labels, and handles reload/status messages over MQTT. |
 | [server/feedback.py](server/feedback.py) | Pure folder/status/feature validation, context-and-song gain selection, and strict real-label row construction. |
 | [tests/test_presets.py](tests/test_presets.py) | Checks known and unknown modes, independent copies, required gain fields, numeric validation, and clamping. |
@@ -283,7 +293,7 @@ File: [player/stem_player.py](player/stem_player.py).
 
 The script imports NumPy for arrays, soundfile for WAV reading, and sounddevice for playback. Standard-library modules provide argument parsing, paths, locking, events, and console support.
 
-It imports mix_block, smooth_gains, and soft_limit from player.mixer; PlayerMQTT from player.mqtt_control; and GAIN_KEYS/validate_gains from server.presets. Direct script execution adds the project root to Python's module search path so those shared imports also work with `python player/stem_player.py`. Importing the pure preset helper does not start the server or contact a broker.
+It imports mix_block, smooth_gains, and soft_limit from player.mixer; PlayerMQTT from player.mqtt_control; PlaybackController from player.playback; inspect_song from scripts.check_stems; and GAIN_KEYS/validate_gains from server.presets. Direct script execution adds the project root to Python's module search path so those shared imports also work with `python player/stem_player.py`. Importing the pure preset helper does not start the server or contact a broker.
 
 `STEM_NAMES` fixes the order to drums, bass, vocals, other. File loading, gain positions, and commands all rely on this order.
 
@@ -295,7 +305,7 @@ It verifies two channels, nonempty audio, matching frame counts, and matching sa
 
 The project convention is 44.1 kHz. The current loader accepts any sample rate shared by all four stems and passes that rate to the output stream; it does not resample or force 44.1 kHz.
 
-All loading happens before the audio stream starts. This avoids unpredictable disk-read delays inside the callback.
+The loader first reuses inspect_song from scripts/check_stems.py for metadata checks. All sample loading runs in the stem-loader worker before installation. An existing song can keep playing during loading; disk reads never run in audio or MQTT callbacks.
 
 ### GainState
 
@@ -309,7 +319,7 @@ This small class owns the four **target** gains in dB.
 | `reset()` | Replaces the entire target array with four 0 dB values. |
 | `replace_gains(payload_dict)` | Uses shared validation and clamping, builds all four targets, then replaces the whole array in one assignment. |
 
-A **thread** is an independently scheduled sequence of work. The player now has three roles running concurrently: the main thread reads commands and schedules status, Paho's network thread handles MQTT, and sounddevice's audio thread fills output buffers. A short writer lock serializes terminal and MQTT updates.
+A **thread** is an independently scheduled sequence of work. The player has four roles: the main thread reads commands, manages streams, installs sessions, and schedules status; Paho's thread handles MQTT; the stem-loader worker reads WAVs; and sounddevice's thread fills output buffers. A short writer lock serializes terminal and MQTT updates.
 
 Every writer prepares a new target array rather than mutating the currently published one. The writer then assigns self._target = target once. A snapshot first takes a local reference to the old or new complete array, then copies it without taking the writer lock. On the project's normal CPython runtime, that reference swap lets a callback see a complete set while an old array remains alive until its reader finishes. Returned copies prevent callers from changing shared data. This avoids a blocking lock in the audio snapshot; it is not a guarantee of hard real-time execution for Python or NumPy.
 
@@ -325,12 +335,12 @@ The GainState targets and the player's current smoothed gains are different: one
 | `position` | Index of the next song frame to render. |
 | `current` | The last smoothed dB value for each stem. |
 | `underruns` | Count of callback invocations whose status reports an output underflow. |
-| `finished` | A threading.Event used to tell the main thread that the stream has finished. |
+| `finished` | A threading.Event set by the main loop after draining/closing this song's stream. |
 | `error` | A callback failure saved for the main thread to report. |
 
 ### The audio callback
 
-`StemPlayer.callback(outdata, frames, time_info, status)` is called repeatedly by sounddevice when another output buffer is needed. The device library provides the writable stereo array `outdata`; the callback fills it rather than returning an audio array.
+The controller callback reads one complete session reference, then calls `StemPlayer.callback(outdata, frames, time_info, status)` when an output buffer is needed. The device library provides the writable stereo array `outdata`; the callback fills it rather than returning an audio array.
 
 Each call:
 
@@ -352,11 +362,11 @@ The underrun counter records reported underflow events, not an exact number of l
 
 If only 200 frames remain in a 1,024-frame block, the callback mixes those 200 and leaves the other 824 frames at zero. This is **zero padding**.
 
-CallbackStop tells sounddevice to stop requesting callbacks while letting buffered output finish playing. The stream's finished callback then sets the finished event. This avoids discarding the end of the song.
+The controller wrapper catches CallbackStop and sets a plain done flag. Later callbacks return silence. The main loop then stops/drains and closes the stream, and sets the finished event. Device operations and event locks stay outside audio work.
 
-If mixing fails, the callback saves the error, clears the output, and raises CallbackAbort. That stops callback processing without printing from the callback. The main thread can then report the failure.
+If mixing fails, the callback saves the error, clears the output, and raises CallbackAbort. The wrapper catches that signal too; the main thread closes the stream and reports the saved error.
 
-The stream is opened inside a `with` block. Exiting that block stops and closes it, including when the user quits or presses Ctrl+C. Once a player has been created, the final cleanup prints its underrun count.
+PlaybackController opens, starts, stops, and closes streams in the main thread. Cleanup runs on quit or Ctrl+C and prints lifetime underruns, including earlier songs.
 
 ### PlayerMQTT: network and status outside audio
 
@@ -364,15 +374,15 @@ File: [player/mqtt_control.py](player/mqtt_control.py). Keeping this class separ
 
 | Method | What it does and where it runs |
 | --- | --- |
-| __init__(player, song) | Creates a Paho API v2 client, installs callbacks, enables logging, and sets 1-to-30-second reconnect delays. Called by the main thread. |
+| __init__(player) | Creates a Paho API v2 client, installs callbacks, enables logging, and sets 1-to-30-second reconnect delays. Called by the main thread. |
 | start(broker) | Calls connect_async on port 1883, then loop_start. The latter starts Paho's network thread and also retries an unavailable initial broker. |
-| on_connect(...) | Runs on Paho's thread; subscribes to mix/gains at QoS 1 after each successful connection. Logs rejected connections or failed subscription requests. |
+| on_connect(...) | Runs on Paho's thread; subscribes to mix/gains and player/cmd at QoS 1 after each successful connection. Logs rejected connections or failed subscription requests. |
 | on_connect_fail(...) | Logs failed attempts while automatic retries continue. |
 | on_disconnect(...) | Logs disconnects; an unexpected loss does not stop the audio stream. |
-| on_message(...) | Decodes UTF-8 JSON, asks GainState to validate/clamp/replace targets, and logs malformed messages without changing gains. |
-| publish_status(playing) | Queues a small status JSON from the main thread if connected. Uses QoS 0 and retain=False because status is refreshed periodically. |
+| on_message(...) | Validates gain JSON or load/stop JSON. Replaces complete gains or queues song commands/errors; never reads WAVs or controls devices. |
+| publish_status(playing=None) | Queues a small status JSON from the main thread if connected. Uses QoS 0 and retain=False because status is refreshed periodically. |
 | publish_label() | From the main thread, queues the current song/target-gain approval at QoS 1 with retain=False, or reports that it could not be sent. |
-| tick() | Uses a monotonic clock to schedule immediate status, then at most one status per second. Called by the main loop and console polls. |
+| tick() | Uses a monotonic clock to send status once per second, plus prompt state/error updates. Called by the main loop and console polls. |
 | stop() | After audio closes, tries a final playing=false status, waits up to one second for its local send, disconnects, and joins Paho's thread. |
 
 The incoming payload must be a JSON object containing all four fields, for example:
@@ -390,22 +400,22 @@ Typed commands still work. They and MQTT updates have no separate priority: the 
 A typical telemetry message is:
 
 ```json
-{"song":"song01","playing":true,"underruns":0}
+{"song":"song01","playing":true,"position_s":12.5,"underruns":0}
 ```
 
-The song is the selected folder's name. Playing remains true while output is active, including draining the final buffer, and becomes false when finished or during shutdown. Status scheduling continues during idle console waits and partial commands; it does not depend on pressing Enter.
+The song is the installed folder's name, or null while idle/ejected. Playing becomes false at EOF or stop. Position counts rendered frames divided by sample rate and can slightly lead audible output because device buffers are queued. An optional error string describes a rejected operation. Status scheduling continues during idle console waits and partial commands; it does not depend on pressing Enter.
 
 Offline status is skipped, avoiding a backlog of stale telemetry. Local playback and typed commands continue with the last targets while Paho reconnects. The final stopped message is best effort if the network disappears. Waiting for its send and joining the network thread happen only after the audio stream has closed.
 
 ### read_command(finished, on_poll=None)
 
-The main thread reads keys using the Windows msvcrt console interface. It polls with a 0.02-second wait and checks whether playback has finished. Each poll optionally calls on_poll; the player passes PlayerMQTT.tick so status continues to be scheduled while the user is idle or has only typed part of a command.
+The main thread reads keys using the Windows msvcrt console interface. It polls with a 0.02-second wait and checks whether playback has finished. Each poll optionally calls on_poll; the player polls PlaybackController and then PlayerMQTT.tick so loading results, cleanup, and status continue while the user is idle or has only typed part of a command.
 
 Ordinary `input()` could remain blocked waiting for Enter after the song ends. Polling lets the program exit even if the user has only typed part of a command.
 
 The reader supports printable characters, Enter, and Backspace. Arrow/function-key codes are discarded rather than treated as command text. Ctrl+C stops playback; Ctrl+D or Ctrl+Z is treated as quit.
 
-This implementation requires an interactive native Windows terminal. Redirected standard input and notebook-style consoles are not supported by the command reader.
+Typed commands use an interactive native Windows terminal. Without interactive stdin, the process keeps polling MQTT commands/status without reading keys; Ctrl+C or process shutdown exits that mode.
 
 ### handle_command(command, gains, publish_label=None)
 
@@ -428,9 +438,9 @@ Invalid gains are rejected without changing the target. Out-of-range finite numb
 
 Parses the folder, device number, device-list option, block size, and --broker (default localhost). It can list devices without a song folder and exit without starting MQTT.
 
-For playback, it loads the stems, creates GainState and StemPlayer, starts PlayerMQTT, and opens a stereo float32 OutputStream. The stream receives the chosen sample rate, device, block size, audio callback, and finished callback. The audio callback's mixing logic is unchanged by MQTT support.
+It creates GainState, an idle PlaybackController, and PlayerMQTT. A positional folder queues an initial worker load; otherwise no stream opens until a remote load succeeds. Streams remain stereo float32 with the chosen device/block size and the existing smoothing/mixing/limiting math.
 
-The main thread processes commands and periodic status until playback finishes or the user quits. After the audio stream closes, cleanup attempts a final stopped-status message, disconnects MQTT, joins its background thread, and prints underruns. Normal completion, quit, and Ctrl+C return 0; handled errors return 1; invalid command-line arguments use argparse's error exit code 2.
+A positional song still exits at EOF. Idle/remote mode stays ready for later loads after EOF or stop. The main thread processes typed commands, controller events, and status until that exit condition or quit. After the audio stream closes, cleanup attempts a final stopped-status message, disconnects MQTT, joins its background thread, and prints underruns. Normal completion, quit, and Ctrl+C return 0; handled errors return 1; invalid command-line arguments use argparse's error exit code 2.
 
 ## 8. Why the files connect
 
@@ -439,8 +449,12 @@ This diagram shows the implemented local path:
 ```mermaid
 flowchart TD
     WAV["Four local WAV stems"] --> CHECK["scripts/check_stems.py: optional metadata check"]
-    WAV --> LOAD["stem_player.py: load_stems"]
-    LOAD --> MEMORY["Four stereo float32 arrays in memory"]
+    WAV --> LOAD["Worker: load_stems + shared metadata check"]
+    REMOTE["MQTT player/cmd"] --> PARSE["commands.py: validate + enqueue"]
+    PARSE --> CONTROL["Main loop: PlaybackController"]
+    CONTROL --> LOAD
+    LOAD --> SWAP["Main loop: install complete session"]
+    SWAP --> MEMORY["Four stereo float32 arrays in memory"]
     TERMINAL["Main thread: typed commands"] --> STATE["GainState: locked target dB gains"]
     BROKER["MQTT broker: mix/gains"] --> NETWORK["Paho background thread: validate JSON"]
     NETWORK --> STATE
@@ -453,7 +467,7 @@ flowchart TD
     OUTPUT --> DEVICE["Selected audio device"]
 ```
 
-The checker is an optional preparation step. Its results do not flow into the player as data. Both tools independently inspect the same files. The separate MQTT bridge in section 10 now feeds GainState through PlayerMQTT; network handlers never mix or play audio themselves.
+The standalone checker remains an optional preparation step. Its metadata logic is now shared through inspect_song, so the player reuses the same missing-file/rate/frame checks before reading samples. The separate MQTT bridge in section 10 now feeds GainState through PlayerMQTT; network handlers never mix or play audio themselves.
 
 The mixer is shared calculation code. The player handles files and devices and calls those calculations. Tests import the same functions to check their behavior without needing a live song or speakers.
 
@@ -546,12 +560,16 @@ AGENTS.md is the project contract. The bridge implements the three topics marked
 | context/mode | Plain text casual, workout, focus, or karaoke; QoS 1, retained. | Bridge remembers all four and recomputes gains when the context changes. |
 | mix/gains | JSON with drums_db, bass_db, vocals_db, and other_db. | Bridge publishes at QoS 1, not retained; player subscribes at QoS 1, validates/clamps JSON, and replaces targets. |
 | device/cmd | Plain text such as mode:workout. | Bridge publishes at QoS 1, not retained. Firmware subscribes at each MQTT connection and logs messages. |
-| player/status | JSON such as {"song":"song01","playing":true,"underruns":0}. | Bridge tracks song changes and normal stopped-to-playing transitions. Repeated heartbeats do not reset gains. |
+| player/status | JSON such as {"song":"song01","playing":true,"position_s":12.5,"underruns":0}. | Bridge tracks song changes and normal stopped-to-playing transitions. Repeated heartbeats do not reset gains. |
 | device/status | JSON such as {"rssi":-55}, every five seconds. | Firmware samples AP RSSI and queues non-retained QoS 0 status while connected. |
 | feedback/gains | Website slider gain adjustments. | Still planned. |
 | feedback/label | JSON with song and four target gains, representing an explicit approval. | Player label command publishes it; bridge validates and appends source=real rows. |
-| player/cmd, player/features | Website playback commands and approximately 5 Hz meters/spectrum. | Planned; current player does not implement these topics. |
-| library/list, library/prepare | Retained song-state list and background stem preparation requests. | Planned. |
+| player/cmd | JSON load/stop/label requests at QoS 1. | Implemented; see sections 19 and 20. |
+| player/features | Approximately 5 Hz meters/spectrum. | Planned; not implemented. |
+| library/list | Retained array of ready songs with id, title, ready=true. | Published by library_service at connection and after jobs. |
+| library/progress | Job ID, stage, percentage, optional error. | Published by library_service during upload/preparation. |
+| library/cancel | Cancel the current job. | library_service kills its child and cleans incomplete output. |
+| library/prepare | Earlier planned MQTT preparation request. | Uploads now start preparation through HTTP; this topic has no handler in the new service. |
 | model/retrain, model/status | Reload request and {"trained":bool,"n_rows":int} reply. | Bridge reloads existing feature/model files and republishes current gains. It does not train on this topic. |
 
 A **broker** routes messages by topic. The project uses Mosquitto on the laptop, port 1883. A **subscriber** asks for a topic; a **publisher** sends data to it.
@@ -595,7 +613,7 @@ ESP32-S3 or website chooses casual / workout / focus / karaoke
 
 The December 3 AGENTS.md updates the planned model to nine inputs: three one-hot learned contexts plus six standardized features (tempo_bpm, bass_low_share, drums_share, bass_share, vocal_share, brightness). One-hot means one context column is 1 and the others are 0. Ridge regression predicts four residual dB adjustments, which are added to the context preset. Karaoke is never learned: its fixed model-API rule is drums/bass/other +3 dB and vocals -24 dB.
 
-The six features are computed offline and saved in data/song_features.json. The live bridge now loads that cache and data/model.joblib, and selects predictions by context and current song. The label command and bridge can collect real rows after a user approves a mix. Train/evaluate those rows with the offline scripts, then send model/retrain to reload the saved artifacts. Automatic preparation scheduling and the website remain planned.
+The six features are computed offline and saved in data/song_features.json. The live bridge now loads that cache and data/model.joblib, and selects predictions by context and current song. The label command and bridge can collect real rows after a user approves a mix. Train/evaluate those rows with the offline scripts, then send model/retrain to reload the saved artifacts. Upload-triggered background preparation is now implemented by library_service; the website remains planned.
 
 The current website plan is plain HTML/CSS/JS using MQTT over WebSockets, without Flask. It is intended to control playback, preparation, and feedback. Gain commands adjust live targets; label explicitly asks the bridge to persist an approved row. Model fitting remains an offline script operation.
 
@@ -774,12 +792,15 @@ Run one area at a time:
 
 | Test file | Cases after parametrization | What is checked |
 | --- | --- | --- |
+| tests/test_library.py | 71 | Pure upload/name/ID/progress helpers, real temporary HTTP, fake child processes, title/list persistence, concurrency, cancellation, framing, player gating, and startup. |
+| tests/test_commands.py | 29 | Exact ID alphabet, valid commands, and malformed-message errors. |
+| tests/test_playback.py | 17 | Worker loading, atomic replacement, stop/unload, cancellation, rate changes, errors, EOF, and callback restrictions. |
 | tests/test_check_stems.py | 9 | Matching metadata, missing or unreadable stems, sample-rate and frame-count mismatches, missing/empty input directories, and continuing after a bad song. |
 | tests/test_mixer.py | 17 | Gain conversion and clamping, 0 dB summing, approximately doubled amplitude at +6 dB, quiet output at -24 dB, limiter behavior, monotonic smoothing, time constants, continuity between blocks, empty blocks, and invalid inputs. |
-| tests/test_stem_player.py | 27 | Playback/commands, unchanged callback mixing, broker/polling lifecycle, label command results, and main-loop label wiring. |
-| tests/test_player_mqtt.py | 26 | Gain input, atomic snapshots, status timing, bridge routing, network cleanup, complete label target payloads, and offline/publish-error reporting. |
+| tests/test_stem_player.py | 30 | Playback/commands, unchanged callback mixing, broker/polling lifecycle, label command results, and main-loop label wiring. |
+| tests/test_player_mqtt.py | 32 | Gain input, atomic snapshots, status timing, bridge routing, network cleanup, complete label target payloads, and offline/publish-error reporting. |
 | tests/test_presets.py | 29 | Exact preset values, unknown modes, independent copies, clamping without mutation, missing fields, invalid values, extra fields, and large integers. |
-| tests/test_bridge.py | 43 | Persistent selection, karaoke, malformed messages, all subscriptions, reconnects, model/file reloads, status replies, heartbeat/restart behavior, and strict temporary CSV handling. |
+| tests/test_bridge.py | 48 | Persistent selection, karaoke, malformed messages, all subscriptions, reconnects, model/file reloads, status replies, heartbeat/restart behavior, and strict temporary CSV handling. |
 | tests/test_feedback.py | 33 | Pure gain selection, feature/song validation, row schema, boundaries, nonmutation, server-owned context/source, and rejection of unlabelable approvals. |
 | tests/test_esp32_config.py | 14 | Static source/config checks for ISR boundaries, table layouts, GPIO defaults, first cycle mode, debounce, publish flags, subscription placement, RSSI timing, and startup dependencies. |
 | tests/test_features.py | 34 | Each numerical helper, 90/120/140 BPM click trains, bass and brightness frequency bands, energy ratios, silence/empty input, cancellation, validation, and large/quiet signals. |
@@ -793,7 +814,7 @@ The checker tests use unittest, which pytest can also discover. Mixer tests use 
 
 The full suite passed all 124 cases on November 29 after MQTT player integration. This adds 23 MQTT-player cases and 3 player integration cases to the previous 98-case suite. The callback source was also checked to remain unchanged. MQTT tests use fake clients, including an in-memory bridge-to-player route; no live broker, ESP32, or physical audio output was exercised by them.
 
-After offline feature extraction, 191 cases passed; offline modeling increased that to 228. Following the live model/label integration on December 3, all 288 cases passed. Firmware checks remain static; no C compilation, firmware flash, live MQTT, or physical audio output was performed by the suite.
+After offline feature extraction, 191 cases passed; offline modeling increased that to 228. Following the live model/label integration on December 3, all 288 cases passed. After remote song control on December 4, the full suite passed 339 cases in 7.07 seconds using .venv Python 3.11.15 and python -m pytest -v. Firmware checks remain static; no C compilation, firmware flash, live MQTT, or physical audio output was performed by the suite.
 
 Simulated tests confirm the expected code behavior. They do not prove that a particular physical device, driver, or machine will play without glitches. Physical audio output was not verified as part of these implementation checks.
 
@@ -802,11 +823,11 @@ Simulated tests confirm the expected code behavior. They do not prove that a par
 | Symptom or question | Explanation and next step |
 | --- | --- |
 | ModuleNotFoundError | Use .venv's Python and install requirements there. Pytest requires its separate development install. |
-| The checker cannot find songs | It expects subfolders under stems/htdemucs/. The player accepts an explicitly supplied song folder instead. |
+| The checker cannot find songs | It expects subfolders under stems/htdemucs/. Remote player loads use that root; the positional folder still accepts an explicit path. |
 | Checker says OK but playback rejects a file | The player additionally requires stereo, nonempty audio. The checker does not check those properties. |
 | Frame-count or rate mismatch | Prepare matching stems before playback. Neither tool trims files or resamples them automatically. |
 | No sound or an output-device error | List devices, select an output-capable device, and check the system output settings. Tests use simulated devices. |
-| Interactive commands require a native Windows terminal | Run in an interactive PowerShell terminal rather than with redirected input or a notebook-style console. |
+| Typed input is unavailable in a background process | Use interactive PowerShell for typed commands. MQTT/status keep running without interactive stdin. |
 | Underruns are reported | The device reported output starvation. A larger block size can give the callback more time at the cost of slower responsiveness; actual driver behavior still matters. |
 | reset does not mute the song | Reset means 0 dB: the original stem amplitudes, with smoothing and the final limiter still active. |
 | +6 dB does not sound exactly twice as loud | It nearly doubles amplitude before mixing; perceived loudness differs, and the limiter can reduce final peaks. |
@@ -817,12 +838,12 @@ Simulated tests confirm the expected code behavior. They do not prove that a par
 | Bridge publishes gains but the song does not change | Ensure both processes use the same broker and the player has subscribed. Gain outputs are not retained, so publish the context after the player connects. |
 | The bridge or player keeps retrying | Check that Mosquitto is running on the selected host, port 1883. The player's audio and typed controls remain usable while its background client retries. |
 | The bridge ignores a context message | Send the lowercase plain text casual, workout, or focus, rather than JSON or a gain dictionary, to context/mode. |
-| No feedback page exists | The HTML/CSS/JS website and feedback persistence remain planned. |
+| No feedback page exists | The website remains planned. The typed label command and bridge already support feedback persistence. |
 | Karaoke mode is selected | The bridge now sends the fixed drums/bass/other +3 dB, vocals -24 dB rule; karaoke labels are rejected. |
 | Training reports no eligible rows | Collect real feedback in data/mixes.csv; synthetic rows require explicit --allow-synthetic and are not reportable results. |
 | Ridge matches presets during evaluation | Check fold training counts: fewer than 10 eligible training rows forces the ridge preset fallback within that fold. |
 
-Additional current limits: there is no playlist, seek, pause, automatic Demucs preparation workflow, or browser website. Real-feedback logging and live model selection are implemented, but actual human feedback collection/training still has to be performed. Firmware source exists but has not been compiled or tested on a board during this change. The bridge uses learned predictions when a usable saved model and song features exist; otherwise it safely uses presets. The local license-notes file is empty, and the README still has setup-era placeholders.
+Additional current limits: there is no playlist, seek, pause, or browser website. Upload-triggered Demucs/feature preparation is now implemented by library_service. Real-feedback logging and live model selection are implemented, but actual human feedback collection/training still has to be performed. Firmware source exists but has not been compiled or tested on a board during this change. The bridge uses learned predictions when a usable saved model and song features exist; otherwise it safely uses presets. The local license-notes file is empty, and the README still has setup-era placeholders.
 
 ## 14. An explanation you can give aloud
 
@@ -1217,7 +1238,7 @@ BridgeState holds:
 | Field | Meaning |
 | --- | --- |
 | context | Last valid context message, initially unconfirmed. |
-| song | Current folder name from player/status. An empty status song clears it. |
+| song | Current folder name from player/status. A null (or legacy empty-string) status song clears it. |
 | playing | Last supplied playing flag, used to recognize normal player restarts. |
 | feature_cache | Validated six-feature records loaded from data/song_features.json. |
 | model | A loaded GainModel or an unfitted fallback. |
@@ -1267,7 +1288,7 @@ A stopped status retains its song name unless the message clears it. Underrun-co
 
 | Helper | What it checks/builds |
 | --- | --- |
-| song_name | A nonempty folder name rather than a path; optionally maps an empty status string to no song. |
+| song_name | A nonempty folder name rather than a path; optionally maps an empty status string to no song; song_from_status also accepts JSON null. |
 | song_from_status | The status object contains a valid song field. |
 | features_for_song | Six finite saved features, returned as a separate dictionary. |
 | choose_gains | Fixed/preset/model selection without MQTT or file I/O. |
@@ -1283,7 +1304,7 @@ PlayerMQTT.publish_label:
 
 - Refuses an already-offline send rather than intentionally storing an approval for later.
 - Takes one complete GainState.snapshot of target dB gains.
-- Uses the same folder name that is already included in player/status.
+- Uses the installed folder ID from player/status, including after replacement; refuses labels while idle/ejected.
 - Queues feedback/label at QoS 1 with retain=False.
 - Returns whether the request was accepted locally, without waiting for delivery.
 
@@ -1333,10 +1354,178 @@ Collect labels, run train_model.py separately, then request reload. The reload h
 
 ### Verification and workflow status
 
-All 288 tests passed. The 33 pure-feedback cases cover feature/song lookup, mode-based selection, row schema, bounds, missing values, nonmutation, and server-owned context/source.
+At the December 3 integration stage, all 288 tests passed. The 33 pure-feedback cases cover feature/song lookup, mode-based selection, row schema, bounds, missing values, nonmutation, and server-owned context/source.
 
 The 43 bridge cases cover all subscriptions, invalid messages, state changes, normal restart handling, prediction fallback, saved-file reload/status replies, strict temporary CSV handling, and a proof that reload does not call fit. Player tests cover the target payload, offline errors, typed command, main-loop wiring, and existing callback behavior.
 
 A local startup-file check can load features and report fallback status without connecting to MQTT. Full live broker/board/audio integration has not been exercised by these tests. No new actual human approval or real trained model is claimed.
 
-The software path is ready for the user to choose a learned context, listen and adjust, type label, inspect bridge acceptance logs, evaluate/train real rows offline, and publish model/retrain to apply the saved model. Website and automatic preparation/retraining controls remain future work.
+The software path is ready for the user to choose a learned context, listen and adjust, type label, inspect bridge acceptance logs, evaluate/train real rows offline, and publish model/retrain to apply the saved model. The HTTP preparation service now exists; website controls and automatic retraining remain future work.
+
+
+## 19. Remote song loading, stopping, and idle mode
+
+Added December 4, 2026. This extends playback control. Firmware, model implementation, and project data were not changed. server/feedback.py only gains JSON-null compatibility so the bridge recognizes an ejected player.
+
+### Commands and folder names
+
+player/commands.py imports only json and re. valid_song_id allows only nonempty ASCII letters, digits, underscores, and hyphens. re.fullmatch checks the entire string, so ../x, slashes, spaces, trailing newlines, and Unicode fail. parse_command decodes UTF-8 bytes, parses an object, and returns a validated load/stop dictionary. Bad input raises ValueError; the MQTT handler logs it and queues a status error.
+
+Start idle:
+
+```powershell
+.\.venv\Scripts\python.exe player/stem_player.py --broker localhost
+```
+
+In another PowerShell terminal, send a non-retained command at QoS 1. Single-quoted here-strings preserve JSON quotes; -s reads the JSON from stdin:
+
+```powershell
+@'
+{"cmd":"load","song":"song01"}
+'@ | mosquitto_pub -h localhost -t player/cmd -q 1 -s
+
+@'
+{"cmd":"stop"}
+'@ | mosquitto_pub -h localhost -t player/cmd -q 1 -s
+```
+
+Load uses the project's stems/htdemucs/song01 regardless of working directory. The worker checks the resolved folder remains directly under that root, including folder links. Positional folders still accept their previous explicit paths and exit at EOF. A successful remote load switches to persistent command mode; stop also leaves the process waiting for later loads.
+
+### Threads and complete sessions
+
+| Thread | Responsibility |
+| --- | --- |
+| Paho network | Validate commands and enqueue them or errors; continue receiving complete gain updates. |
+| Main loop | Consume events, assign load generation numbers, manage streams, install sessions, handle typed commands, publish status/labels. |
+| stem-loader | Resolve folders, reuse inspect_song's soundfile.info checks, load four float32 stereo WAVs, construct a complete renderer. |
+| Audio | Read one active session reference, render in-memory samples, update position/counters/plain completion flags. |
+
+Two queues carry jobs to the worker and results/errors back to the main loop. The audio callback uses neither queue, takes no lock, and never prints, loads files, controls a device, or publishes MQTT. The MQTT thread never waits for WAV loading.
+
+inspect_song was extracted from scripts/check_stems.py without changing the checker output. The player additionally rejects empty/non-stereo audio and rechecks the loaded arrays in case files changed after metadata inspection. It does not trim or resample.
+
+A private _Session bundles a complete StemPlayer, folder ID, stream identity, and completion flags. After successful loading/startup, the main loop assigns self._active = session once. Each callback saves that reference locally, so it uses one complete old or new song. Old data stays alive until the last reader finishes.
+
+A replacement starts at frame zero with the latest target gains. The same GainState survives replacements, preserving typed bass 6/reset/status/label commands and MQTT gains. Later gain changes use the existing smoother. Labels use the installed song and complete target-dB snapshot, never a pending song or intermediate smoothed values.
+
+Same-rate replacements reuse the device stream. A different-rate song opens a silent candidate first, then swaps and closes the old stream. A device that rejects a second stream causes a status error and leaves existing playback intact; automatic resampling is not implemented.
+
+Each load receives an increasing generation number. Stop or a later load invalidates older generations, preventing a slow read from undoing an eject or newer request. An in-progress read may finish in the worker, but its obsolete result is discarded. Stop detaches the active session, closes/drains its stream in the main thread, and releases audio arrays after existing readers finish. Shutdown invalidates results too.
+
+### Status, errors, and EOF
+
+```json
+{"song":null,"playing":false,"position_s":0.0,"underruns":0}
+{"song":"song01","playing":true,"position_s":3.2,"underruns":1}
+{"song":"song01","playing":true,"position_s":3.3,"underruns":1,"error":"missing vocals.wav"}
+```
+
+Status is published by the normal loop about once per second and promptly after changes/errors, at QoS 0 with retain=false. It continues during partial typed commands and noninteractive operation. Position measures rendered frames, not the exact speaker position. Underruns accumulate across songs/streams for the process lifetime.
+
+A rejected command/load preserves the installed song, position, and target gains; ongoing playback naturally keeps advancing. Status adds an error string. A successful load or stop clears it. Offline telemetry is skipped; the current error is included when publishing resumes. This field is current status, not a reliable event history.
+
+At EOF the wrapper sets done and returns silence on later callbacks; the main loop drains/closes the device. A positional run exits as before. A remote run reports playing=false, keeps the finished song available for labeling, and awaits load/stop. Stop reports song=null and position_s=0; label is refused until a song is installed again.
+
+### Verification
+
+Temporary WAVs, fake Paho clients, and fake streams cover parser errors, worker thread identity, replacement/current gains, missing/corrupt/mismatched stems, preserving playback on failure, stale-job cancellation, successful/failed rate changes, array release, callback restrictions, EOF, idle/headless operation, status errors, and labels after replacement. No live broker or physical audio output is exercised by these tests.
+
+At the remote-playback stage, `.\.venv\Scripts\python.exe -m pytest -v` passed **339 tests in 7.07s**. Hash checks confirmed every project data file and server/model.py, server/features.py, server/presets.py, and server/training.py were unchanged; no ESP32 files were edited.
+
+
+## 20. HTTP library service and preparation jobs
+
+File: server/library_service.py. It imports only Python's standard library and paho-mqtt. Its feature analysis runs the existing scripts/compute_features.py as a child process, using the same Python interpreter as the service. That child owns the NumPy/SciPy/soundfile work; no numerical/model implementation was copied or changed.
+
+### Starting and uploading
+
+Start Mosquitto separately, then run this in the project's Python environment:
+
+```powershell
+.\.venv\Scripts\python.exe server/library_service.py --broker localhost
+```
+
+The HTTP listener binds 0.0.0.0:8000 and serves web/ as its document root. This task does not build a website or create web/index.html; until that folder has content, its URL returns 404. The HTTP server runs in a thread, Paho uses loop_start with callback API v2/reconnect, and each accepted preparation runs in a separate worker thread.
+
+The default Demucs executable is ~/demucs-env/Scripts/demucs.exe, expanded to your home directory. Override it with --demucs and a quoted path if your separate Demucs environment lives elsewhere. The service's own Python environment still needs the existing feature-extraction dependencies.
+
+Example upload after ejecting the player (replace the local example path with your own MP3):
+
+```powershell
+curl.exe --data-binary '@C:/Music/My Song.mp3' 'http://localhost:8000/upload?name=My%20Song.mp3'
+```
+
+The request body is the file itself, without a multipart wrapper. curl supplies Content-Length. The service reads exactly that many bytes in chunks of at most 65,536 bytes directly to disk. It returns 202 with {"id":"song06"} after saving the upload/title and launching background preparation, without waiting for Demucs or features. The actual next ID depends on your existing files.
+
+| Response | Meaning |
+| --- | --- |
+| 202 | Raw upload accepted; watch MQTT progress to learn when preparation finishes. |
+| 409 | A job is already running or the last valid player/status has any non-null song. |
+| 413 | Content-Length exceeds 100 * 1024 * 1024 bytes (the configured 100 MB limit). |
+| 400 | Missing/invalid MP3 name or length, empty/truncated body, duplicate/ambiguous framing headers, or multipart data. |
+| 500 | A filesystem/server failure prevented accepting the upload. |
+
+A loaded song still blocks uploads even if playing=false after EOF. Send player/cmd stop and wait for player/status song=null. Malformed status never clears the last valid guard. Until a status has been received, the initial remembered song is null; this service uses the last message, not a separate player handshake.
+
+### Pure helpers and runtime files
+
+sanitize_name strips Windows/slash path prefixes and requires a .mp3 suffix, case-insensitively. The original filename is used only for a title; audio is always saved under a generated ID. allocate_song_id examines names from songs_raw and stems/htdemucs, finds the highest existing numeric song ID, and adds one with at least two digits: song09 -> song10, song99 -> song100. check_upload checks the job/player guards, MP3 name, and byte limit without accessing files. stderr_percent extracts an integer percentage from tqdm-style stderr text or returns None.
+
+The busy check and ID reservation share one lock, preventing simultaneous HTTP requests from claiming two jobs or the same ID. File creation uses exclusive mode and checks its resolved parent is songs_raw. Static requests stay under web/, including resolved folder links.
+
+| Runtime path | Contents and connection |
+| --- | --- |
+| songs_raw/songNN.mp3 | Raw uploaded original, saved only when the service is actually used. MP3s are already ignored by .gitignore. |
+| data/library.json | ID-to-title mapping, such as {"song06":"My Song"}. Title is the sanitized filename without its extension. Saved atomically; malformed existing JSON is not overwritten. |
+| stems/htdemucs/songNN/ | Demucs output containing the four WAVs used by the player and analyzer. |
+| data/song_features.json | Existing feature-cache format, updated by the existing feature script for just this song. |
+
+Implementation/testing created no actual project uploads or title/cache records. Tests direct all runtime writes to temporary roots. Firmware, model code/artifacts, and existing project data remain unchanged.
+
+### Preparation, progress, and cancellation
+
+From the project root, the worker runs these argument lists without a shell:
+
+```text
+<demucs executable> -n htdemucs -o stems songs_raw/songNN.mp3
+<service Python> scripts/compute_features.py --song songNN --force
+```
+
+Using lists rather than shell command strings keeps filenames/paths out of shell interpretation. The feature script validates stem timing, converts to mono, computes the existing six features, and atomically merges the result. --force ensures this newly separated song is analyzed. Standard output is discarded and standard error is drained continuously, preventing a full pipe from deadlocking a child.
+
+library/progress sends small JSON messages at QoS 1, retain=false:
+
+```json
+{"id":"song06","stage":"uploading","percent":0}
+{"id":"song06","stage":"separating","percent":25}
+{"id":"song06","stage":"analyzing","percent":0}
+{"id":"song06","stage":"ready","percent":100}
+```
+
+Stages are uploading, separating, analyzing, ready, error, or cancelled. Upload percent measures received bytes. Separation uses Demucs stderr percentages when present; it remains zero if none appear. Analysis reports zero until ready. Errors add an error string. Demucs exit failures, missing executables, incomplete outputs, and analyzer failures cannot leave the job permanently busy.
+
+Publishing anything to library/cancel sets the active job's cancellation event and kills the current child process, including analysis if that stage has started. Cancellation during upload interrupts the upload connection. The worker/request thread owns cleanup and final status. Before recursively deleting incomplete stems, it verifies the resolved folder is directly under stems/htdemucs; it never recursively deletes the raw collection or another song. Fully received originals/titles are retained after a separation failure/cancel, while truncated raw uploads are removed. An analyzer that wrote a feature entry just before cancellation may leave that unused entry; without its stem folder it does not appear ready.
+
+A final-state lock resolves cancellation/completion races. The job slot remains occupied until cleanup and the library refresh finish. Ctrl+C stops new uploads and cancels active work before the HTTP/MQTT resources close. Only one service process should own this port/library at a time.
+
+### Retained lists and the bridge connection
+
+At startup and after every accepted job ends (ready, error, or cancelled), scan_library checks each stems/htdemucs folder. A folder appears only if all four WAV files exist and its ID has an entry in song_features.json. Titles come from library.json, falling back to the ID for older prepared songs. The service publishes the cached list when MQTT connects/reconnects, and refreshed lists after jobs, at QoS 1 with retain=true:
+
+```json
+[{"id":"song06","title":"My Song","ready":true}]
+```
+
+This implements the newer AGENTS.md ready-boolean contract. It does not emit the older not_prepared/preparing/ready state objects; in-progress jobs are reported on library/progress. There is no library/prepare handler in this service because the HTTP upload already starts preparation.
+
+The bridge keeps its own feature cache in memory. After preparing new songs, use the existing model/retrain reload request (or restart the bridge) so it sees newly saved features. The service does not fit a model or change feedback/training data. Without a refreshed bridge cache, its existing missing-feature behavior uses the plain context preset.
+
+### Remote label follows the typed command
+
+player/commands.py also accepts {"cmd":"label"}. PlayerMQTT validates/enqueues it, PlaybackController.poll calls an on_label hook in the main thread, and stem_player's hook calls the same handle_command("label", ...) used for typed input. It publishes feedback/label with the currently installed song and a full snapshot of target dB gains. Idle/offline cases are refused by the existing publisher, and bridge validation still decides whether a row may be saved. The audio callback and mixing logic are untouched.
+
+### Verification
+
+The library tests cover pure helpers, real loopback HTTP uploads/static serving, exact body saving, error codes, early EOF, title preservation/atomic writes, one-job concurrency, player gating, configured subprocess arguments, asynchronous 202 responses, stderr progress/fallback, subprocess failures, cancellation races/cleanup, retained lists, Paho reconnects, and CLI startup/cleanup. Demucs and the analyzer are simulated in service tests. Existing numerical feature tests still exercise the real feature implementation. New parser/player tests prove the remote label stays queued until the main loop and shares the typed-command path.
+
+Library-service verification: `.\.venv\Scripts\python.exe -m pytest -v` completed with **419 passed in 16.64s** (Python 3.11.15). This includes 71 library cases and four new remote-label cases. Rejected HTTP requests send their JSON response and briefly drain arriving bytes before closing, preserving error responses on Windows without saving a rejected upload. No actual Demucs job, live-broker test, model training, or real project-data update was performed.

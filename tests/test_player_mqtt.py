@@ -22,7 +22,15 @@ def control(monkeypatch):
     client.publish.return_value = Mock(rc=mqtt_control.mqtt.MQTT_ERR_SUCCESS)
     monkeypatch.setattr(mqtt_control.mqtt, "Client", Mock(return_value=client))
     player = SimpleNamespace(gains=stem_player.GainState(), underruns=3, finished=threading.Event())
-    return mqtt_control.PlayerMQTT(player, "song01")
+    player.song = "song01"
+    player.status_version = 0
+    player.request_command = Mock()
+    player.report_error = Mock()
+    player.status_snapshot = lambda: {
+        "song": player.song, "playing": not player.finished.is_set(),
+        "position_s": 0.0, "underruns": player.underruns,
+    }
+    return mqtt_control.PlayerMQTT(player)
 
 
 def test_v2_configuration_and_background_start(control):
@@ -52,7 +60,7 @@ def test_reconnect_restores_subscription(control):
     """Each successful connection must subscribe to the gain topic again."""
     for attempt in range(2):
         control.on_connect(control.client, None, None, SimpleNamespace(is_failure=False), None)
-    assert control.client.subscribe.call_args_list == [call("mix/gains", qos=1)] * 2
+    assert control.client.subscribe.call_args_list == [call("mix/gains", qos=1), call("player/cmd", qos=1)] * 2
 
 
 def test_rejected_connection_and_subscription_error(control, caplog):
@@ -161,7 +169,7 @@ def test_status_timer_keeps_working_between_commands(control, monkeypatch):
     assert control.client.publish.call_count == 3
     for publication in control.client.publish.call_args_list:
         assert publication.args[0] == "player/status"
-        assert json.loads(publication.args[1]) == {"song": "song01", "playing": True, "underruns": 3}
+        assert json.loads(publication.args[1]) == {"song": "song01", "playing": True, "position_s": 0.0, "underruns": 3}
         assert publication.kwargs == {"qos": 0, "retain": False}
 
 
@@ -228,3 +236,54 @@ def test_failed_label_publish_is_reported(control, caplog):
     control.client.publish.return_value.rc = mqtt_control.mqtt.MQTT_ERR_NO_CONN
     assert control.publish_label() is False
     assert "Feedback label publish returned error" in caplog.text
+
+
+def test_load_and_stop_only_enqueue_in_mqtt_thread(control):
+    """Control messages enqueue small dictionaries instead of loading WAVs in Paho."""
+    for command in ({"cmd": "load", "song": "next_song"}, {"cmd": "stop"}):
+        control.on_message(control.client, None, SimpleNamespace(
+            topic="player/cmd", payload=json.dumps(command).encode(),
+        ))
+        control.player.request_command.assert_called_with(command)
+    control.player.report_error.assert_not_called()
+
+
+@pytest.mark.parametrize("payload", [b"{", b'{"cmd":"load","song":"../x"}'])
+def test_bad_command_queues_status_error_without_changing_song(control, payload):
+    """Malformed commands become main-loop status errors and never reach the loader."""
+    control.on_message(control.client, None, SimpleNamespace(topic="player/cmd", payload=payload))
+    control.player.report_error.assert_called_once()
+    control.player.request_command.assert_not_called()
+    assert control.player.song == "song01"
+
+
+def test_label_uses_replacement_song_and_rejects_idle(control):
+    """Labels follow the currently installed song, including after a remote replacement."""
+    control.player.song = "new_song"
+    assert control.publish_label()
+    assert json.loads(control.client.publish.call_args.args[1])["song"] == "new_song"
+    control.player.song = None
+    control.client.publish.reset_mock()
+    assert not control.publish_label()
+    control.client.publish.assert_not_called()
+
+
+def test_error_and_idle_status_are_published_promptly(control, monkeypatch):
+    """A state change sends status before the next periodic deadline, only from tick."""
+    monkeypatch.setattr(mqtt_control.time, "monotonic", lambda: 10)
+    control.tick()
+    control.player.song = None
+    control.player.status_version += 1
+    control.player.status_snapshot = lambda: {
+        "song": None, "playing": False, "position_s": 0.0, "underruns": 3, "error": "missing drums.wav",
+    }
+    control.tick()
+    assert control.client.publish.call_count == 2
+    assert json.loads(control.client.publish.call_args.args[1])["error"] == "missing drums.wav"
+
+
+def test_remote_label_only_queues_for_the_main_thread(control):
+    """The network thread validates label but never publishes feedback directly."""
+    control.on_message(control.client, None, SimpleNamespace(topic="player/cmd", payload=b'{"cmd":"label"}'))
+    control.player.request_command.assert_called_once_with({"cmd": "label"})
+    control.client.publish.assert_not_called()

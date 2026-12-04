@@ -7,6 +7,7 @@ import time
 import paho.mqtt.client as mqtt
 
 from server.presets import GAIN_KEYS
+from player.commands import parse_command
 
 LOGGER = logging.getLogger(__name__)
 
@@ -14,11 +15,11 @@ LOGGER = logging.getLogger(__name__)
 class PlayerMQTT:
     """Run Paho in its own thread while the main thread schedules status messages."""
 
-    def __init__(self, player, song):
+    def __init__(self, player):
         """Keep the player state and configure a reconnecting Paho API v2 client."""
         self.player = player
-        self.song = song
         self.next_status = 0.0
+        self.last_status_version = None
         self.client = mqtt.Client(
             callback_api_version=mqtt.CallbackAPIVersion.VERSION2,
             reconnect_on_failure=True,
@@ -44,11 +45,12 @@ class PlayerMQTT:
             LOGGER.error("Player MQTT connection rejected: %s", reason_code)
             return
         LOGGER.info("Player connected to MQTT broker: %s", reason_code)
-        result, message_id = client.subscribe("mix/gains", qos=1)
-        if result != mqtt.MQTT_ERR_SUCCESS:
-            LOGGER.error("Player gain subscription request failed: %s", result)
-        else:
-            LOGGER.info("Requested mix/gains subscription (id %s)", message_id)
+        for topic in ("mix/gains", "player/cmd"):
+            result, message_id = client.subscribe(topic, qos=1)
+            if result != mqtt.MQTT_ERR_SUCCESS:
+                LOGGER.error("Player %s subscription request failed: %s", topic, result)
+            else:
+                LOGGER.info("Requested %s subscription (id %s)", topic, message_id)
 
     def on_connect_fail(self, client, userdata):
         """Log a failed attempt while Paho continues trying in its background thread."""
@@ -63,6 +65,16 @@ class PlayerMQTT:
 
     def on_message(self, client, userdata, message):
         """Parse JSON and replace all four targets only after complete validation."""
+        if message.topic == "player/cmd":
+            try:
+                command = parse_command(message.payload)
+            except ValueError as error:
+                LOGGER.warning("Ignored malformed player/cmd message: %s", error)
+                self.player.report_error(error)
+                return
+            # Queue only: neither WAV loading nor device control runs in Paho's thread.
+            self.player.request_command(command)
+            return
         if message.topic != "mix/gains":
             LOGGER.warning("Ignored unexpected player MQTT topic: %r", message.topic)
             return
@@ -71,6 +83,7 @@ class PlayerMQTT:
             self.player.gains.replace_gains(payload)
         except (UnicodeDecodeError, ValueError, RecursionError) as error:
             LOGGER.warning("Ignored malformed mix/gains message: %s", error)
+            self.player.report_error(error)
             return
         LOGGER.info("Applied MQTT target gains")
 
@@ -79,9 +92,13 @@ class PlayerMQTT:
         if not self.client.is_connected():
             LOGGER.warning("Cannot send label while MQTT is disconnected")
             return False
+        song = self.player.status_snapshot()["song"]
+        if song is None:
+            LOGGER.warning("Cannot send label without a loaded song")
+            return False
         targets = self.player.gains.snapshot()
         payload = {
-            "song": self.song,
+            "song": song,
             "gains": {key: float(value) for key, value in zip(GAIN_KEYS, targets)},
         }
         result = self.client.publish(
@@ -90,30 +107,30 @@ class PlayerMQTT:
         if result.rc != mqtt.MQTT_ERR_SUCCESS:
             LOGGER.warning("Feedback label publish returned error code %s", result.rc)
             return False
-        LOGGER.info("Queued feedback label for %s using target dB gains", self.song)
+        LOGGER.info("Queued feedback label for %s using target dB gains", song)
         return True
 
-    def publish_status(self, playing):
-        """Queue a current status snapshot; skip offline telemetry instead of saving it."""
+    def publish_status(self, playing=None):
+        """Send current metadata from the normal loop, without copying audio arrays."""
         if not self.client.is_connected():
             return None
-        payload = {
-            "song": self.song,
-            "playing": bool(playing),
-            "underruns": self.player.underruns,
-        }
-        # QoS 0 telemetry is refreshed every second and is not retained.
+        payload = self.player.status_snapshot()
+        if playing is not None:
+            payload["playing"] = bool(playing)
         result = self.client.publish("player/status", json.dumps(payload), qos=0, retain=False)
         if result.rc != mqtt.MQTT_ERR_SUCCESS:
             LOGGER.warning("Player status publish returned error code %s", result.rc)
         return result
 
     def tick(self):
-        """From the main thread, send status at most once per second while typing."""
+        """Publish once per second, and promptly report song changes or errors from the main loop."""
         now = time.monotonic()
-        if now >= self.next_status:
+        version = self.player.status_version
+        if now >= self.next_status or version != self.last_status_version:
             self.next_status = now + 1.0
-            self.publish_status(playing=not self.player.finished.is_set())
+            result = self.publish_status()
+            if result is not None and result.rc == mqtt.MQTT_ERR_SUCCESS:
+                self.last_status_version = version
 
     def stop(self):
         """Send final stopped status, then disconnect and join Paho outside audio work."""

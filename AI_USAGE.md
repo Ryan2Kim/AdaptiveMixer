@@ -78,3 +78,27 @@
 | 2026-12-03 | PROJECT_DOCUMENTATION.md | Updated the current behavior and added the full live model/approval/CSV/reload walkthrough, protocol semantics, and 288-test results. | Pending your review. |
 | 2026-12-03 | esp32/mixer_node/README.md | Replaced the stale karaoke-bridge limitation with the now-implemented fixed-rule selection and label exclusion status. | Pending your review. |
 | 2026-12-03 | AI_USAGE.md | Recorded all eleven files assisted during live model and label integration. | Pending your review. |
+| 2026-12-04 | player/commands.py | Added standard-library-only ID checks and clear ValueError parsing for load/stop JSON. | Pending your review. |
+| 2026-12-04 | player/playback.py | Added worker loading, generation-based cancellation, complete-session swaps, stream lifecycle, stop/unload, and progress/error snapshots. | Pending your review. |
+| 2026-12-04 | player/stem_player.py | Added optional idle startup, shared metadata validation, worker renderer construction, controller polling, and cleanup while preserving typed/label commands and mixing math. | Pending your review. |
+| 2026-12-04 | player/mqtt_control.py | Added player/cmd subscriptions and queued control/errors, dynamic-song labels, nullable song/position/error status, and prompt state updates. | Pending your review. |
+| 2026-12-04 | scripts/check_stems.py | Extracted inspect_song for shared metadata checks while retaining standalone checker output. | Pending your review. |
+| 2026-12-04 | server/feedback.py | Added only null-song status compatibility so bridge state clears when the player stops; model and label-selection logic unchanged. | Pending your review. |
+| 2026-12-04 | tests/test_commands.py | Added 28 cases for exact song-ID characters, valid load/stop, malformed JSON, and useful validation errors. | Pending your review. |
+| 2026-12-04 | tests/test_playback.py | Added 16 fake-device/temporary-WAV cases for worker IO, atomic replacement, cancellation, failed loads, stream rates, unloading, EOF, and callback restrictions. | Pending your review. |
+| 2026-12-04 | tests/test_player_mqtt.py | Adapted live snapshots/subscriptions and added queued load/stop, bad-command errors, dynamic labels, and prompt idle/error status; 31 cases total. | Pending your review. |
+| 2026-12-04 | tests/test_stem_player.py | Adapted main lifecycle tests for worker loading and added idle/headless polling coverage; retained renderer/typed-label coverage; 29 cases total. | Pending your review. |
+| 2026-12-04 | tests/test_feedback.py | Verified idle JSON null clears the current song without changing model tests or data. | Pending your review. |
+| 2026-12-04 | PROJECT_DOCUMENTATION.md | Updated current file roles, thread/EOF behavior, MQTT topics, examples, troubleshooting, and complete remote-loading walkthrough; recorded 339 passing tests. | Pending your review. |
+| 2026-12-04 | AI_USAGE.md | Recorded all thirteen files assisted during remote song command work. | Pending your review. |
+| 2026-12-04 | server/library_service.py | Added standard-library/Paho static HTTP and raw uploads, pure validation/IDs, title metadata, one-job/player gating, Demucs/feature subprocesses, progress, cancellation, retained ready lists, and graceful HTTP rejection cleanup. | Pending your review. |
+| 2026-12-04 | player/commands.py | Added pure validation for player/cmd label while retaining load/stop behavior. | Pending your review. |
+| 2026-12-04 | player/playback.py | Added a main-loop on_label hook for queued label commands without changing audio rendering. | Pending your review. |
+| 2026-12-04 | player/stem_player.py | Wired remote labels to the existing typed label handler from normal-loop polling. | Pending your review. |
+| 2026-12-04 | tests/test_library.py | Added 71 pure, temporary-file, loopback HTTP, fake-process, cancellation/concurrency, framing, retained-list, MQTT, and CLI cases. | Pending your review. |
+| 2026-12-04 | tests/test_commands.py | Added parsing coverage for label without a song argument; 29 cases total. | Pending your review. |
+| 2026-12-04 | tests/test_playback.py | Verified remote labels wait for main-loop polling and preserve song position/target gains; 17 cases total. | Pending your review. |
+| 2026-12-04 | tests/test_player_mqtt.py | Verified remote label is enqueued without publishing from the MQTT callback; 32 cases total. | Pending your review. |
+| 2026-12-04 | tests/test_stem_player.py | Verified actual main-loop remote-label wiring reaches the typed command handler; 30 cases total. | Pending your review. |
+| 2026-12-04 | PROJECT_DOCUMENTATION.md | Documented service setup, raw upload contract, ID/title files, process/thread roles, ready lists, cancellation, bridge cache reload, remote labels, and 419 passing tests. | Pending your review. |
+| 2026-12-04 | AI_USAGE.md | Recorded all eleven files assisted during library-service and remote-label implementation. | Pending your review. |

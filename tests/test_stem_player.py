@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 import sys
 import threading
+import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock
 
@@ -63,7 +64,7 @@ def test_reject_mismatched_stems(stem_folder, frames, channels, rate, problem):
 def test_missing_stem(stem_folder):
     """A missing file must fail during loading, before playback starts."""
     (stem_folder / "vocals.wav").unlink()
-    with pytest.raises((OSError, RuntimeError)):
+    with pytest.raises(ValueError, match="missing vocals.wav"):
         stem_player.load_stems(stem_folder)
 
 
@@ -155,56 +156,73 @@ def test_commands(capsys):
 
 
 @pytest.mark.parametrize("failed", [False, True])
-def test_main_finishes_and_closes_stream(player, monkeypatch, capsys, failed):
-    """Simulate song completion or a callback failure and always close the stream."""
+def test_main_finishes_and_closes_stream(player, stem_folder, monkeypatch, capsys, caplog, failed):
+    """Drive a simulated callback through the actual worker/main-loop lifecycle."""
     settings = {}
-    closed = []
+    stream = Mock(active=True)
 
-    @contextmanager
     def fake_stream(**kwargs):
-        """Simulate one device callback and its finished notification without hardware."""
+        """Save the callback while providing start/stop/close without a device."""
         settings.update(kwargs)
-        try:
-            output = np.empty((1024, 2), dtype=np.float32)
-            try:
-                kwargs["callback"](output, 1024, None, SimpleNamespace(output_underflow=True))
-            except (stem_player.sd.CallbackStop, stem_player.sd.CallbackAbort):
-                kwargs["finished_callback"]()
-            yield
-        finally:
-            closed.append(True)
+        return stream
+
+    def drive_song(finished, on_poll):
+        """Allow the worker to finish, then simulate the device rendering its last block."""
+        deadline = time.monotonic() + 3
+        while "callback" not in settings and time.monotonic() < deadline:
+            on_poll()
+            time.sleep(0.001)
+        assert "callback" in settings
+        settings["callback"](np.empty((1024, 2), dtype=np.float32), 1024, None,
+                             SimpleNamespace(output_underflow=True))
+        on_poll()
+        assert finished.is_set()
+        return None
 
     monkeypatch.setattr(stem_player, "load_stems", Mock(return_value=(player.stems, 44100)))
     monkeypatch.setattr(stem_player.sd, "OutputStream", fake_stream)
-    command_reader = Mock(side_effect=AssertionError("completed stream must not wait for input"))
-    monkeypatch.setattr(stem_player, "read_command", command_reader)
+    monkeypatch.setattr(stem_player, "read_command", drive_song)
     if failed:
         monkeypatch.setattr(stem_player, "mix_block", Mock(side_effect=ValueError("test failure")))
-    assert stem_player.main(["unused", "--device", "3"]) == int(failed)
+    assert stem_player.main([str(stem_folder), "--device", "3"]) == int(failed)
     assert settings["device"] == 3
     assert settings["blocksize"] == 1024
     assert settings["dtype"] == "float32"
     assert settings["channels"] == 2
-    assert closed == [True]
+    stream.stop.assert_called_once()
+    stream.close.assert_called_once()
     captured = capsys.readouterr()
     assert "Underruns: 1" in captured.out
     if failed:
-        assert "Playback callback failed: test failure" in captured.err
+        assert "Audio callback failed: test failure" in caplog.text
     else:
         assert "Song finished." in captured.out
 
 
 @pytest.mark.parametrize("command", ["quit", KeyboardInterrupt()])
-def test_main_user_exit_closes_stream(player, monkeypatch, capsys, command, fake_player_mqtt):
-    """Both quit and Ctrl+C must leave the stream's cleanup block."""
-    stream = MagicMock()
+def test_main_user_exit_closes_stream(player, stem_folder, monkeypatch, capsys, command, fake_player_mqtt):
+    """Quit and Ctrl+C close an installed song and stop the MQTT background client."""
+    stream = Mock(active=True)
     factory = Mock(return_value=stream)
     monkeypatch.setattr(stem_player.sd, "OutputStream", factory)
     monkeypatch.setattr(stem_player, "load_stems", Mock(return_value=(player.stems, 44100)))
-    reader = Mock(side_effect=command) if isinstance(command, BaseException) else Mock(return_value=command)
-    monkeypatch.setattr(stem_player, "read_command", reader)
-    assert stem_player.main(["unused", "--blocksize", "256"]) == 0
-    stream.__exit__.assert_called_once()
+
+    def read_after_load(finished, on_poll):
+        """Wait for installation before exercising cleanup of an active stream."""
+        controller = stem_player.PlayerMQTT.call_args.args[0]
+        deadline = time.monotonic() + 3
+        while controller._active is None and time.monotonic() < deadline:
+            on_poll()
+            time.sleep(0.001)
+        assert controller._active is not None
+        if isinstance(command, BaseException):
+            raise command
+        return command
+
+    monkeypatch.setattr(stem_player, "read_command", read_after_load)
+    assert stem_player.main([str(stem_folder), "--blocksize", "256"]) == 0
+    stream.stop.assert_called_once()
+    stream.close.assert_called_once()
     fake_player_mqtt.start.assert_called_once_with("localhost")
     fake_player_mqtt.stop.assert_called_once()
     assert factory.call_args.kwargs["blocksize"] == 256
@@ -235,7 +253,7 @@ def test_console_input_and_song_end(monkeypatch, completed):
         keyboard.getwch.assert_not_called()
 
 
-def test_main_broker_option_and_poll_hook(player, monkeypatch, fake_player_mqtt):
+def test_main_broker_option_and_poll_hook(player, stem_folder, monkeypatch, fake_player_mqtt):
     """Pass the broker option through and keep status polling alive between commands."""
     monkeypatch.setattr(stem_player.sd, "OutputStream", MagicMock())
     monkeypatch.setattr(stem_player, "load_stems", Mock(return_value=(player.stems, 44100)))
@@ -247,7 +265,7 @@ def test_main_broker_option_and_poll_hook(player, monkeypatch, fake_player_mqtt)
         return next(commands)
 
     monkeypatch.setattr(stem_player, "read_command", read_with_poll)
-    assert stem_player.main(["unused", "--broker", "test-broker"]) == 0
+    assert stem_player.main([str(stem_folder), "--broker", "test-broker"]) == 0
     fake_player_mqtt.start.assert_called_once_with("test-broker")
     assert fake_player_mqtt.tick.call_count >= 3
     fake_player_mqtt.stop.assert_called_once()
@@ -293,12 +311,52 @@ def test_label_command_reports_queuing_without_changing_targets(capsys, sent):
     assert ("Label not sent" in output) == (not sent)
 
 
-def test_main_wires_label_to_player_mqtt(player, monkeypatch, fake_player_mqtt):
+def test_main_wires_label_to_player_mqtt(player, stem_folder, monkeypatch, fake_player_mqtt):
     """A typed label in the real main command loop calls the active MQTT publisher."""
     monkeypatch.setattr(stem_player.sd, "OutputStream", MagicMock())
     monkeypatch.setattr(stem_player, "load_stems", Mock(return_value=(player.stems, 44100)))
     monkeypatch.setattr(stem_player, "read_command", Mock(side_effect=["bass 6", "label", "quit"]))
     fake_player_mqtt.publish_label.return_value = True
-    assert stem_player.main(["unused"]) == 0
+    assert stem_player.main([str(stem_folder)]) == 0
     fake_player_mqtt.publish_label.assert_called_once_with()
     fake_player_mqtt.stop.assert_called_once()
+
+
+def test_main_starts_idle_without_loading(monkeypatch, fake_player_mqtt, capsys):
+    """No positional argument opens no audio device and leaves typed commands available."""
+    loader, stream = Mock(), Mock()
+    monkeypatch.setattr(stem_player, "load_stems", loader)
+    monkeypatch.setattr(stem_player.sd, "OutputStream", stream)
+    monkeypatch.setattr(stem_player, "read_command", Mock(side_effect=["bass 6", "quit"]))
+    assert stem_player.main([]) == 0
+    controller = stem_player.PlayerMQTT.call_args.args[0]
+    assert controller.gains.snapshot()[1] == 6
+    loader.assert_not_called()
+    stream.assert_not_called()
+    assert "Idle:" in capsys.readouterr().out
+
+
+def test_headless_console_keeps_polling(monkeypatch):
+    """A player with redirected stdin remains controllable through MQTT."""
+    finished = threading.Event()
+    monkeypatch.setattr(stem_player.sys, "stdin", SimpleNamespace(isatty=lambda: False))
+    poll = Mock(side_effect=finished.set)
+    assert stem_player.read_command(finished, on_poll=poll) is None
+    poll.assert_called_once()
+
+
+def test_main_wires_remote_label_to_existing_command_handler(monkeypatch, fake_player_mqtt, capsys):
+    """A remote label follows the same main-thread command path as typing label."""
+    fake_player_mqtt.publish_label.return_value = True
+
+    def remote_label_then_quit(finished, on_poll):
+        """Simulate an MQTT event while the normal console loop is polling."""
+        controller = stem_player.PlayerMQTT.call_args.args[0]
+        controller.request_command({"cmd": "label"})
+        on_poll()
+        return "quit"
+
+    monkeypatch.setattr(stem_player, "read_command", remote_label_then_quit)
+    assert stem_player.main([]) == 0
+    fake_player_mqtt.publish_label.assert_called_once_with()
+    assert "Label queued" in capsys.readouterr().out

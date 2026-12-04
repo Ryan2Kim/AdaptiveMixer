@@ -129,6 +129,7 @@ def test_status_and_feature_helpers(cache):
     """Status may clear a song, while saved-feature lookups always return a new six-field dict."""
     assert song_from_status({"song": " song01 ", "underruns": 10}) == "song01"
     assert song_from_status({"song": ""}) is None
+    assert song_from_status({"song": None}) is None
     values = features_for_song("song01", cache)
     values["tempo_bpm"] = 99
     assert cache["song01"]["tempo_bpm"] == 120

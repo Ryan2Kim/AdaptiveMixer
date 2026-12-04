@@ -22,6 +22,8 @@ def song_from_status(payload):
     """Read only the song field needed for selection, without resetting gains for heartbeats."""
     if not isinstance(payload, dict) or "song" not in payload:
         raise ValueError("player/status must be an object with a song field")
+    if payload["song"] is None:
+        return None  # The idle/ejected player now uses the contract's JSON null.
     return song_name(payload["song"], allow_empty=True)
 
 

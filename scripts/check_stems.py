@@ -10,8 +10,8 @@ STEMS_ROOT = Path(__file__).resolve().parents[1] / "stems" / "htdemucs"
 STEM_NAMES = ("drums.wav", "bass.wav", "vocals.wav", "other.wav")
 
 
-def check_song(song_folder: Path) -> bool:
-    """Print one summary line and return True only when all four stems match."""
+def inspect_song(song_folder: Path):
+    """Return metadata and problems without printing or loading audio samples."""
     problems = []
     metadata = {}
 
@@ -39,6 +39,13 @@ def check_song(song_folder: Path) -> bool:
             f"{name}={info.frames}" for name, info in metadata.items()
         )
         problems.append(f"frame count mismatch ({values})")
+
+    return metadata, problems
+
+
+def check_song(song_folder: Path) -> bool:
+    """Print one summary line and return True only when all four stems match."""
+    metadata, problems = inspect_song(song_folder)
 
     # For a problem song, the summary uses the first readable stem as a reference.
     if metadata:

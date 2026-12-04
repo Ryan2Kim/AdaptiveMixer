@@ -1,4 +1,4 @@
-"""Play four local stems: python player/stem_player.py <stem_folder>."""
+"""Play a stem folder or start idle for player/cmd: python player/stem_player.py [stem_folder]."""
 
 import argparse
 import logging
@@ -16,6 +16,8 @@ if not __package__:
 
 from player.mixer import mix_block, smooth_gains, soft_limit
 from player.mqtt_control import PlayerMQTT
+from player.playback import PlaybackController
+from scripts.check_stems import inspect_song
 from server.presets import GAIN_KEYS, validate_gains
 
 STEM_NAMES = ("drums", "bass", "vocals", "other")
@@ -66,6 +68,13 @@ class GainState:
 
 def load_stems(folder):
     """Load matching, nonempty stereo WAV files as float32 before playback starts."""
+    folder = Path(folder)
+    metadata, problems = inspect_song(folder)
+    for name, info in metadata.items():
+        if info.frames == 0:
+            problems.append(f"{name}: audio is empty")
+    if problems:
+        raise ValueError("; ".join(problems))
     blocks = []
     sample_rate = None
     for stem in STEM_NAMES:
@@ -119,9 +128,15 @@ class StemPlayer:
             outdata.fill(0)
             raise sd.CallbackAbort from error
 
-        # CallbackStop lets the last buffer play fully before finished is signaled.
+        # The controller catches CallbackStop; its main loop drains the final buffer.
         if self.position >= self.stems.shape[1]:
             raise sd.CallbackStop
+
+
+def load_player(folder, gains):
+    """Construct a fully loaded renderer in the worker, without opening an audio device."""
+    stems, sample_rate = load_stems(folder)
+    return StemPlayer(stems, sample_rate, gains)
 
 
 def handle_command(command, gains, publish_label=None):
@@ -160,7 +175,11 @@ def read_command(finished, on_poll=None):
     """Poll the Windows console so song completion can interrupt a partial command."""
     # input() could block forever after playback ends, so read one key at a time.
     if sys.platform != "win32" or not sys.stdin.isatty():
-        raise ValueError("Interactive commands require a native Windows terminal")
+        # A background/redirected process can still receive MQTT commands without a keyboard.
+        while not finished.wait(0.02):
+            if on_poll is not None:
+                on_poll()
+        return None
     import msvcrt
 
     characters = []
@@ -192,7 +211,7 @@ def read_command(finished, on_poll=None):
 
 
 def main(argv=None):
-    """Parse options, play audio, and handle commands entirely in the main thread."""
+    """Start idle or play the positional folder, keeping control work in the main loop."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("stem_folder", type=Path, nargs="?")
     parser.add_argument("--list-devices", action="store_true", help="list devices and exit")
@@ -200,11 +219,8 @@ def main(argv=None):
     parser.add_argument("--blocksize", type=int, default=1024)
     parser.add_argument("--broker", default="localhost", help="MQTT broker host")
     args = parser.parse_args(argv)
-    if not args.list_devices and args.stem_folder is None:
-        parser.error("stem_folder is required unless --list-devices is used")
     if args.blocksize <= 0:
         parser.error("--blocksize must be positive")
-
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     player = None
     connection = None
@@ -212,31 +228,33 @@ def main(argv=None):
         if args.list_devices:
             print(sd.query_devices())
             return 0
-        stems, sample_rate = load_stems(args.stem_folder)
         gains = GainState()
-        player = StemPlayer(stems, sample_rate, gains)
-        connection = PlayerMQTT(player, args.stem_folder.resolve().name)
+        player = PlaybackController(gains, load_player, device=args.device, blocksize=args.blocksize)
+        connection = PlayerMQTT(player)
         connection.start(args.broker)
-        print(f"Loaded {stems.shape[1] / sample_rate:.2f} seconds at {sample_rate} Hz.")
+        if args.stem_folder is not None:
+            player.request_initial(args.stem_folder)
+        else:
+            print("Idle: waiting for player/cmd load or stop.")
         print("Commands: drums DB, bass DB, vocals DB, other DB, reset, status, label, quit")
 
-        # Leaving this block stops and closes the stream, including on Ctrl+C.
-        with sd.OutputStream(
-            samplerate=sample_rate, channels=2, dtype="float32",
-            device=args.device, blocksize=args.blocksize,
-            callback=player.callback, finished_callback=player.finished.set,
-        ):
+        def label_current_song():
+            """Give a queued MQTT label exactly the same behavior as typing label."""
+            handle_command("label", gains, publish_label=connection.publish_label)
+
+        def poll():
+            """Install worker results, manage streams, and publish status outside audio work."""
+            player.poll(on_label=label_current_song)
             connection.tick()
-            while not player.finished.is_set():
-                connection.tick()
-                command = read_command(player.finished, on_poll=connection.tick)
-                if command is None or not handle_command(command, gains, publish_label=connection.publish_label):
-                    break
-            if player.error is not None:
-                raise RuntimeError(f"Playback callback failed: {player.error}")
-        if player.finished.is_set() and player.position >= stems.shape[1]:
-            print("\nSong finished.")
-        return 0
+
+        while not player.finished.is_set():
+            poll()
+            if player.finished.is_set():
+                break
+            command = read_command(player.finished, on_poll=poll)
+            if command is None or not handle_command(command, gains, publish_label=connection.publish_label):
+                break
+        return 1 if player.finished.is_set() and player.error is not None else 0
     except KeyboardInterrupt:
         print("\nStopped.")
         return 0
@@ -245,12 +263,15 @@ def main(argv=None):
         return 1
     finally:
         try:
-            if connection is not None:
-                connection.stop()
-        finally:
             if player is not None:
-                print(f"Underruns: {player.underruns}")
-
+                player.close()
+        finally:
+            try:
+                if connection is not None:
+                    connection.stop()
+            finally:
+                if player is not None:
+                    print(f"Underruns: {player.status_snapshot()['underruns']}")
 
 if __name__ == "__main__":
     raise SystemExit(main())
