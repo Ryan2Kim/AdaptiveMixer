@@ -145,6 +145,22 @@ static void buttons_init(void)
         .intr_type = GPIO_INTR_NEGEDGE,
     };
     ESP_ERROR_CHECK(gpio_config(&config));
+    /* Let the pull-ups settle before checking the released (high) level.
+     * These are current input levels, not the strapping levels latched at reset. */
+    vTaskDelay(pdMS_TO_TICKS(20));
+    for (size_t index = 0; index < BUTTON_COUNT; index++) {
+        int pin = s_buttons[index].gpio;
+        int level = gpio_get_level(s_buttons[index].gpio);
+        ESP_LOGI(TAG, "Button startup: pin=%d mode=%s level=%d (%s)",
+                 pin, s_buttons[index].mode, level, level ? "released" : "LOW");
+        if (pin == GPIO_NUM_46) {
+            ESP_LOGI(TAG, "GPIO46 is a strapping pin; its reset level was sampled before input setup");
+        }
+        /* A level alone cannot distinguish a held button from a wiring fault. */
+        if (level == 0) {
+            ESP_LOGW(TAG, "Button GPIO%d reads LOW at startup; if no button is pressed, check wiring and pull-up", pin);
+        }
+    }
     /* Without ESP_INTR_FLAG_IRAM, this small handler does not need IRAM_ATTR. */
     ESP_ERROR_CHECK(gpio_install_isr_service(0));
     BaseType_t created = xTaskCreate(button_task, "mixer_buttons", 4096, NULL, 5, NULL);

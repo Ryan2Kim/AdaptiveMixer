@@ -62,9 +62,11 @@ WebSockets, no Flask) shows and controls everything.
 - Stage 1 (now): one button, the board's BOOT button on GPIO0 (active low, the board
   already has a pull-up). Each press cycles casual -> workout -> focus -> karaoke ->
   casual and publishes the new mode.
-- Stage 2 (later): four external buttons wired between GPIO4/5/6/7 and GND (internal
-  pull-ups): GPIO4 casual, GPIO5 workout, GPIO6 focus, GPIO7 karaoke. Each press
-  selects its mode directly.
+- Stage 2 (DIRECT): four external buttons wired between GPIO4/16/46/13 and GND
+  (internal pull-ups): GPIO4 casual, GPIO16 workout, GPIO46 focus, GPIO13 karaoke.
+  Each GPIO is a Kconfig option. Each press selects its mode directly. GPIO46 is a
+  strapping pin; log every active button level after input setup and warn on LOW
+  (check wiring if no button is pressed).
 - Firmware must be table-driven: one array of {gpio, mode}, plus a Kconfig choice
   "Button layout" with CYCLE (one button, default) and DIRECT (four buttons). Moving
   from stage 1 to stage 2 must be a menuconfig change plus wiring, never a rewrite.

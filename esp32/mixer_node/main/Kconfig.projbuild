@@ -103,23 +103,37 @@ menu "Mixer node"
         depends on MIXER_BUTTON_LAYOUT_DIRECT
         range 0 48
         default 4
+        help
+            Connect a normally-open button between this GPIO and GND.
+            The firmware enables the internal pull-up; a press reads low.
 
     config MIXER_BUTTON_WORKOUT_GPIO
         int "Workout button GPIO"
         depends on MIXER_BUTTON_LAYOUT_DIRECT
         range 0 48
-        default 5
+        default 16
+        help
+            Connect a normally-open button between this GPIO and GND.
+            The firmware enables the internal pull-up; a press reads low.
 
     config MIXER_BUTTON_FOCUS_GPIO
         int "Focus button GPIO"
         depends on MIXER_BUTTON_LAYOUT_DIRECT
         range 0 48
-        default 6
+        default 46
+        help
+            Connect a normally-open button between this GPIO and GND.
+            The firmware enables the internal pull-up; a press reads low.
+            GPIO46 is a strapping pin: its reset level affects boot.
+            The startup log reads its level only after input setup.
 
     config MIXER_BUTTON_KARAOKE_GPIO
         int "Karaoke button GPIO"
         depends on MIXER_BUTTON_LAYOUT_DIRECT
         range 0 48
-        default 7
+        default 13
+        help
+            Connect a normally-open button between this GPIO and GND.
+            The firmware enables the internal pull-up; a press reads low.
 
 endmenu

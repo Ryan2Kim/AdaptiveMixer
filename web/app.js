@@ -325,6 +325,7 @@
         const mood = text.trim();
         if (!moods.includes(mood)) throw new Error("unknown mood");
         state.mood = mood;
+        if (document.body) document.body.dataset.mood = mood;
         if (mood === "karaoke") state.saveRequested = false;
         byId("current-mood").textContent = mood;
         render(); return;

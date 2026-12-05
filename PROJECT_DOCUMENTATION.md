@@ -113,7 +113,7 @@ Ignore rules do not remove files that Git already tracks. Also, ignoring `stems/
 | [esp32/mixer_node/main/mixer_node.h](esp32/mixer_node/main/mixer_node.h) | Declares the startup function used by station code. |
 | [esp32/mixer_node/main/Kconfig.projbuild](esp32/mixer_node/main/Kconfig.projbuild) | Wi-Fi options plus broker URI, CYCLE/DIRECT choice, and GPIO options. |
 | [esp32/mixer_node/main/CMakeLists.txt](esp32/mixer_node/main/CMakeLists.txt) | Registers both sources and their explicit ESP-IDF / managed-MQTT dependencies. |
-| [tests/test_esp32_config.py](tests/test_esp32_config.py) | Fourteen source/configuration checks; never compiles or flashes firmware. |
+| [tests/test_esp32_config.py](tests/test_esp32_config.py) | Seventeen source/configuration checks, including startup input diagnostics; never compiles or flashes firmware. |
 | [server/features.py](server/features.py) | Pure NumPy/SciPy tempo, spectral fractions, and mean-square energy shares, with a standalone helper for each feature. |
 | [scripts/compute_features.py](scripts/compute_features.py) | Reads matching WAV files, averages channels, extracts features, prints a table, and atomically merges the JSON cache. |
 | [data/song_features.json](data/song_features.json) | Six numeric features per prepared song; generated from five local songs, with no audio samples or training labels. |
@@ -802,7 +802,7 @@ Run one area at a time:
 | tests/test_presets.py | 29 | Exact preset values, unknown modes, independent copies, clamping without mutation, missing fields, invalid values, extra fields, and large integers. |
 | tests/test_bridge.py | 48 | Persistent selection, karaoke, malformed messages, all subscriptions, reconnects, model/file reloads, status replies, heartbeat/restart behavior, and strict temporary CSV handling. |
 | tests/test_feedback.py | 33 | Pure gain selection, feature/song validation, row schema, boundaries, nonmutation, server-owned context/source, and rejection of unlabelable approvals. |
-| tests/test_esp32_config.py | 14 | Static source/config checks for ISR boundaries, table layouts, GPIO defaults, first cycle mode, debounce, publish flags, subscription placement, RSSI timing, and startup dependencies. |
+| tests/test_esp32_config.py | 17 | Static source/config checks for ISR boundaries, table layouts, GPIO defaults/menu, startup input diagnostics, first cycle mode, debounce, publish flags, subscription placement, RSSI timing, and startup dependencies. |
 | tests/test_features.py | 34 | Each numerical helper, 90/120/140 BPM click trains, bass and brightness frequency bands, energy ratios, silence/empty input, cancellation, validation, and large/quiet signals. |
 | tests/test_compute_features.py | 19 | Stereo-to-mono WAV loading, mismatched timing, cache creation/reuse/force, selection, merges, malformed caches, failed songs, atomic replacement, and table output. |
 | tests/test_model.py | 19 | Presets, karaoke exclusion, stable vectors, threshold fallback, clamping, baselines, joblib round trips, linear-rule learning, and actual fold/scaler isolation. |
@@ -880,13 +880,17 @@ The original password-printing logs were removed. Wi-Fi success logs now clearly
 | Layout | Active table entries | What a press does |
 | --- | --- | --- |
 | CYCLE, default | BOOT GPIO0; its table entry starts from casual. | Advances workout -> focus -> karaoke -> casual, then repeats. |
-| DIRECT | GPIO4 casual, GPIO5 workout, GPIO6 focus, GPIO7 karaoke by default. | Selects that button's own mode. |
+| DIRECT | GPIO4 casual, GPIO16 workout, GPIO46 focus, GPIO13 karaoke by default. | Selects that button's own mode. |
 
 The CYCLE index begins at casual before any press. The task advances it before choosing the outgoing name, so the first press publishes workout. Startup itself does not publish an initial context.
 
-Kconfig contains a Button layout choice plus pin options. CYCLE's BOOT option is deliberately fixed to GPIO0. DIRECT defaults can be changed, and startup checks for unsupported or duplicated GPIO values. Only the chosen table branch is compiled into the program.
+Kconfig contains a Button layout choice plus pin options. CYCLE's BOOT option is deliberately fixed to GPIO0. DIRECT defaults can be changed under Mixer node, and startup checks for unsupported or duplicated GPIO values. Existing sdkconfig values take precedence over defaults, so review the four numbers in menuconfig when selecting DIRECT. Only the chosen table branch is compiled into the program.
 
 In DIRECT, each normally-open button connects its GPIO to GND. Internal pull-ups make released inputs high and pressed inputs low. CYCLE uses the board's existing BOOT pull-up and also enables the internal pull-up. Both detect falling edges. See the firmware README for the wiring table and menu paths.
+
+At mixer startup (after Wi-Fi gets an IP), buttons_init enables the inputs/pull-ups, waits 20 ms, then logs every active pin's mode and level before attaching handlers. Released buttons should read 1. Every LOW reading produces a warning to check wiring/pull-up if no button is pressed; software cannot distinguish a held button from a wiring fault. These diagnostic reads do not publish a mode.
+
+GPIO46 is a strapping pin. Its startup notice explains that boot strapping was sampled before input setup: a later GPIO read is not the original reset value. Firmware cannot log if reset strapping prevents the application from starting. See the [firmware README](esp32/mixer_node/README.md#startup-levels-and-gpio46) for reset/download behavior, wiring, and the exact configure/rebuild commands. No build or flash was performed for this update.
 
 ### From one interrupt to a retained context
 
@@ -917,7 +921,7 @@ A mode selected while the broker is disconnected can wait in the managed outbox,
 | Function | Role |
 | --- | --- |
 | mixer_node_start | Creates connection state, initializes MQTT from Kconfig, starts MQTT, installs buttons, and creates the RSSI task. |
-| buttons_init | Validates the active pins, creates the queue, enables input pull-ups/falling-edge interrupts, creates the worker, and attaches pin handlers. |
+| buttons_init | Validates the active pins, creates the queue, enables input pull-ups/falling-edge interrupts, logs startup levels and LOW warnings, creates the worker, and attaches pin handlers. |
 | button_isr | Posts the pin and requests a scheduler yield if needed. |
 | button_task | Finds the table entry, applies per-button debounce and layout behavior, logs the press, and queues the context message. |
 | publish_message | Queues a message through managed MQTT and logs topic, payload, flags, and result. |
@@ -936,7 +940,7 @@ The existing station retry limit still applies to Wi-Fi. If startup exhausts ret
 
 ### Verification and remaining integration work
 
-Fourteen pytest source/configuration checks passed on December 3. They inspect layout definitions, default pins, ISR call boundaries, debounce declarations, topic flags, RSSI timing, and dependency/startup wiring. They do not compile C or exercise ESP32 hardware.
+All seventeen pytest source/configuration checks passed on December 4 after the pin/default and startup-diagnostic update (fourteen checks passed in the original December 3 implementation). They inspect layout definitions, default pins, ISR call boundaries, debounce declarations, topic flags, RSSI timing, and dependency/startup wiring. They do not compile C or exercise ESP32 hardware.
 
 Run only those checks from the repository root:
 

@@ -33,14 +33,20 @@ Set:
 - **Example Configuration -> WiFi SSID / WiFi Password**: your network credentials.
 - **Mixer node -> MQTT broker URI**: for example, `mqtt://192.168.1.100:1883`, replacing the example IP with the laptop's actual LAN IPv4 address. localhost/127.0.0.1 on the ESP32 refers to the ESP32, not the laptop.
 - **Mixer node -> Button layout**: CYCLE (default) or DIRECT.
-- With DIRECT selected, review the four GPIO options. Defaults are 4, 5, 6, and 7.
+- With DIRECT selected, review the four GPIO options. Defaults are casual **4**, workout **16**, focus **46**, and karaoke **13**. Previously saved sdkconfig values override new defaults: explicitly check all four options when switching to DIRECT.
 
 The original station example's authentication and retry options remain available. If Wi-Fi exhausts its configured retries, fix the configuration/network and reset the board. Mixer tasks start only after Wi-Fi obtains an IP.
 
 Save configuration, then run these commands when you are ready:
 
 ```powershell
+idf.py reconfigure
 idf.py build
+```
+
+These rebuild commands preserve the existing esp32s3 target and saved Wi-Fi settings. To flash separately afterward:
+
+```powershell
 idf.py -p COM5 flash monitor
 ```
 
@@ -73,13 +79,31 @@ Wire each normally-open button between its GPIO and **GND**:
 | Button mode | Default GPIO | Wiring |
 | --- | --- | --- |
 | casual | GPIO4 | GPIO4 -> button -> GND |
-| workout | GPIO5 | GPIO5 -> button -> GND |
-| focus | GPIO6 | GPIO6 -> button -> GND |
-| karaoke | GPIO7 | GPIO7 -> button -> GND |
+| workout | GPIO16 | GPIO16 -> button -> GND |
+| focus | GPIO46 | GPIO46 -> button -> GND |
+| karaoke | GPIO13 | GPIO13 -> button -> GND |
 
 Internal pull-ups are enabled, so an open button reads high and a pressed button reads low. Use GPIO labels rather than assuming physical header positions. Check the exact board's pinout and existing peripherals before changing pin options. Invalid or duplicated GPIO assignments are rejected at startup.
 
 In DIRECT, each press selects that button's own mode; the previous selection does not affect the result. BOOT is not part of the default DIRECT table.
+
+## Startup levels and GPIO46
+
+During mixer initialization, after Wi-Fi obtains an IP, the firmware configures the selected inputs, waits 20 ms for the pull-ups to settle, and logs each active pin's mode and current level before attaching the interrupt handlers. A released button should read 1; a held button reads 0. A LOW input produces a warning to check wiring/pull-up **if no button is pressed**. Firmware cannot tell a held button from a wiring fault by reading its level alone. Startup sampling does not publish a mode.
+
+Example DIRECT logs (timestamps omitted):
+
+```text
+Button startup: pin=4 mode=casual level=1 (released)
+Button startup: pin=16 mode=workout level=1 (released)
+Button startup: pin=46 mode=focus level=1 (released)
+GPIO46 is a strapping pin; its reset level was sampled before input setup
+Button startup: pin=13 mode=karaoke level=1 (released)
+```
+
+For a LOW input, expect `Button GPIO46 reads LOW at startup; if no button is pressed, check wiring and pull-up` (with the actual affected pin number).
+
+GPIO46's reset-time role is separate from its later button input role. The startup read reports the level **after application input setup**, not the strapping value sampled at reset, and cannot diagnose a board that never boots into the application. Espressif documents that GPIO46 must be floating or LOW to enter the serial bootloader; normal flash boot with GPIO0 HIGH ignores GPIO46. See [Espressif's ESP32-S3 boot-mode guide](https://docs.espressif.com/projects/esptool/en/release-v4/esp32s3/advanced-topics/boot-mode-selection.html#gpio46). The application enables the requested internal pull-up after boot; do not add a permanent external pull-up on GPIO46 based on these button instructions.
 
 ## Button processing and debounce
 
@@ -145,7 +169,7 @@ From the repository root:
 .\.venv\Scripts\python.exe -B -m pytest tests/test_esp32_config.py -q -s -p no:cacheprovider
 ```
 
-The 14 checks inspect source/configuration contracts: ISR calls, both layout tables, default pins, mode order, debounce, topics, subscription placement, RSSI interval, and managed dependencies. They do not compile C, evaluate electrical behavior, connect to a broker, build, or flash.
+The 17 checks inspect source/configuration contracts: ISR calls, both layout tables, default pins and menu placement, startup level logs/LOW warnings, mode order, debounce, topics, subscription placement, RSSI interval, and managed dependencies. They do not compile C, evaluate electrical behavior, connect to a broker, build, or flash.
 
 ## Manual acceptance demo after you build and flash
 
@@ -159,7 +183,8 @@ Confirm the serial monitor shows:
 
 - WiFi connected and an IP address.
 - MQTT connected and a device/cmd subscription request.
-- Button ready for GPIO0 in CYCLE, or the four configured pins in DIRECT.
+- Button startup for GPIO0 in CYCLE, or GPIO4/16/46/13 (unless overridden) in DIRECT, showing each mode and level. With all buttons released, each should read 1. A LOW input must warn to check wiring if no button is pressed.
+- The GPIO46 strapping notice when that pin is configured, followed by Button ready for each active pin.
 - Each accepted Button press with pin and resulting mode.
 - Each Publish queued with topic, payload, QoS, retained flag, and message ID.
 - Publish acknowledged for QoS 1 delivery acknowledgments.

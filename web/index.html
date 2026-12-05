@@ -11,62 +11,118 @@
 </head>
 <body>
   <header class="page-header">
-    <div><h1>Adaptive Mixer</h1><p>One song. Four stems. Your mix.</p></div>
-    <p id="connection-status" class="connection" role="status"><span class="status-dot" aria-hidden="true"></span><span id="connection-text">Connecting…</span></p>
+    <div><p class="eyebrow">The listening room / EE 250</p><h1>Adaptive Mixer<span class="heading-period" aria-hidden="true">.</span></h1><p class="page-description">One song. Four stems. Your mix.</p></div>
+    <p class="edition" aria-hidden="true">A little warmth.<br>A different kind of radio.</p>
   </header>
 
   <p id="demo-notice" class="notice is-hidden">Demo mode: no uploads, broker, or audio playback. The simulated ESP32 changes mood every 20 seconds.</p>
   <div id="error-notice" class="notice error is-hidden" role="alert"><p id="error-message"></p><button id="dismiss-error" type="button">Dismiss</button></div>
 
-  <section class="system-status" aria-label="System status">
-    <p>Mood <strong id="current-mood">Waiting for ESP32</strong></p>
-    <p>ESP32 <strong id="device-status">Offline</strong> <span id="device-rssi">—</span></p>
-    <p>Model <strong id="model-summary">No status received</strong></p>
-  </section>
-
   <div class="workspace">
     <main id="radio" class="radio" data-state="empty" aria-labelledby="radio-heading">
-      <div class="section-heading"><h2 id="radio-heading">Radio</h2><button id="eject-button" type="button" disabled>Eject</button></div>
-      <article id="song-slot" class="song-slot" draggable="true" tabindex="0" aria-label="Song slot. Drag a loaded song outside the radio to eject it.">
-        <div class="empty-state"><h3>No song loaded</h3><p>Drop one MP3 here, choose a file, or select a prepared song.</p></div>
-        <div class="occupied-state">
-          <h3 id="now-playing">No song loaded</h3>
-          <p><strong id="player-state">Idle</strong> · <span id="position">0:00</span></p>
-          <p id="job-status" role="status"></p>
-          <p class="muted">Drag this song outside the radio to eject.</p>
+      <span class="cabinet-screw screw-tl" aria-hidden="true"></span><span class="cabinet-screw screw-tr" aria-hidden="true"></span><span class="cabinet-screw screw-bl" aria-hidden="true"></span><span class="cabinet-screw screw-br" aria-hidden="true"></span>
+      <span class="cabinet-foot foot-left" aria-hidden="true"></span><span class="cabinet-foot foot-right" aria-hidden="true"></span>
+      <div class="faceplate">
+        <div class="receiver-heading">
+          <div class="receiver-brand"><span class="brand-monogram" aria-hidden="true">am</span><div><h2 id="radio-heading">Adaptive Radio</h2><p class="engraving">Four-stem stereo receiver</p></div></div>
+          <p class="receiver-series" aria-hidden="true">CONTEXT SERIES<br><strong>NO. 004</strong></p>
         </div>
-      </article>
-      <div class="upload-controls">
-        <button id="upload-button" type="button" disabled>Choose an MP3</button>
-        <input id="file-input" class="file-input" type="file" accept=".mp3,audio/mpeg" tabindex="-1" aria-label="Choose one MP3" disabled>
-        <p id="slot-help" class="muted" role="status">Waiting for a connection.</p>
-      </div>
 
-      <section class="mixer" aria-labelledby="mixer-heading">
-        <h2 id="mixer-heading">Stem gains</h2>
-        <fieldset id="gain-controls" disabled>
-          <legend class="visually-hidden">Adjust each stem from minus 24 to plus 12 decibels</legend>
-          <div id="drums-row" class="gain-row"><label for="drums-gain">Drums</label><input id="drums-gain" type="range" min="-24" max="12" step="0.5" value="0"><output id="drums-value" for="drums-gain">0.0 dB</output></div>
-          <div id="bass-row" class="gain-row"><label for="bass-gain">Bass</label><input id="bass-gain" type="range" min="-24" max="12" step="0.5" value="0"><output id="bass-value" for="bass-gain">0.0 dB</output></div>
-          <div id="vocals-row" class="gain-row"><label for="vocals-gain">Vocals</label><input id="vocals-gain" type="range" min="-24" max="12" step="0.5" value="0"><output id="vocals-value" for="vocals-gain">0.0 dB</output></div>
-          <div id="other-row" class="gain-row"><label for="other-gain">Other</label><input id="other-gain" type="range" min="-24" max="12" step="0.5" value="0"><output id="other-value" for="other-gain">0.0 dB</output></div>
-        </fieldset>
-        <div class="actions"><button id="save-button" type="button" disabled>Save this mix</button><button id="retrain-button" type="button" disabled>Retrain</button></div>
-        <p id="save-help" class="muted">Load a song to save a mix. The ESP32 chooses the mood.</p>
-        <p id="action-message" role="status"></p>
-      </section>
+        <div class="tuning-panel">
+          <div class="speaker speaker-left" aria-hidden="true"><div class="speaker-grille"></div><span>HIGH FIDELITY</span></div>
+          <div class="tuning-window">
+            <div class="dial-caption" aria-hidden="true"><span>Automatic context tuning</span><span>AM / 04</span></div>
+            <svg class="tuning-scale" viewBox="0 0 440 185" aria-hidden="true" focusable="false">
+              <path class="dial-arc" d="M 101.3 101.5 A 137 137 0 0 1 338.7 101.5"/>
+              <path class="dial-inner-arc" d="M 116.1 105 A 120 120 0 0 1 323.9 105"/>
+              <line class="dial-tick" x1="106.71" y1="112.17" x2="98.55" y2="108.37"/>
+              <line class="dial-tick" x1="119.54" y1="107.00" x2="103.95" y2="98.00"/>
+              <line class="dial-tick" x1="117.61" y1="93.30" x2="110.23" y2="88.14"/>
+              <line class="dial-tick" x1="124.24" y1="84.65" x2="117.35" y2="78.87"/>
+              <line class="dial-tick" x1="131.61" y1="76.61" x2="125.25" y2="70.25"/>
+              <line class="dial-tick" x1="139.65" y1="69.24" x2="133.87" y2="62.35"/>
+              <line class="dial-tick" x1="148.30" y1="62.61" x2="143.14" y2="55.23"/>
+              <line class="dial-tick" x1="157.50" y1="56.75" x2="153.00" y2="48.95"/>
+              <line class="dial-tick" x1="167.17" y1="51.71" x2="163.37" y2="43.55"/>
+              <line class="dial-tick" x1="180.33" y1="56.00" x2="174.17" y2="39.08"/>
+              <line class="dial-tick" x1="187.65" y1="44.26" x2="185.32" y2="35.57"/>
+              <line class="dial-tick" x1="198.29" y1="41.90" x2="196.73" y2="33.04"/>
+              <line class="dial-tick" x1="209.11" y1="40.48" x2="208.32" y2="31.51"/>
+              <line class="dial-tick" x1="220.00" y1="40.00" x2="220.00" y2="31.00"/>
+              <line class="dial-tick" x1="230.89" y1="40.48" x2="231.68" y2="31.51"/>
+              <line class="dial-tick" x1="241.71" y1="41.90" x2="243.27" y2="33.04"/>
+              <line class="dial-tick" x1="252.35" y1="44.26" x2="254.68" y2="35.57"/>
+              <line class="dial-tick" x1="259.67" y1="56.00" x2="265.83" y2="39.08"/>
+              <line class="dial-tick" x1="272.83" y1="51.71" x2="276.63" y2="43.55"/>
+              <line class="dial-tick" x1="282.50" y1="56.75" x2="287.00" y2="48.95"/>
+              <line class="dial-tick" x1="291.70" y1="62.61" x2="296.86" y2="55.23"/>
+              <line class="dial-tick" x1="300.35" y1="69.24" x2="306.13" y2="62.35"/>
+              <line class="dial-tick" x1="308.39" y1="76.61" x2="314.75" y2="70.25"/>
+              <line class="dial-tick" x1="315.76" y1="84.65" x2="322.65" y2="78.87"/>
+              <line class="dial-tick" x1="322.39" y1="93.30" x2="329.77" y2="88.14"/>
+              <line class="dial-tick" x1="320.46" y1="107.00" x2="336.05" y2="98.00"/>
+              <line class="dial-tick" x1="333.29" y1="112.17" x2="341.45" y2="108.37"/>
+              <text class="dial-mood" x="83" y="90" text-anchor="middle">CASUAL</text>
+              <text class="dial-mood" x="164" y="20" text-anchor="middle">WORKOUT</text>
+              <text class="dial-mood" x="276" y="20" text-anchor="middle">FOCUS</text>
+              <text class="dial-mood" x="357" y="90" text-anchor="middle">KARAOKE</text>
+              <text class="dial-small-print" x="220" y="113" text-anchor="middle">TUNED TO YOUR MOMENT</text>
+              <g class="dial-needle"><path d="M 217 158 L 220 47 L 223 158 Z"/><line x1="220" y1="57" x2="220" y2="146"/></g>
+              <circle class="needle-hub-outer" cx="220" cy="165" r="13"/><circle class="needle-hub-inner" cx="220" cy="165" r="6"/>
+            </svg>
+            <p class="dial-readout"><span>Mood</span><strong id="current-mood">Waiting for ESP32</strong><span class="play-lamp" aria-hidden="true"></span></p>
+          </div>
+          <div class="speaker speaker-right" aria-hidden="true"><div class="speaker-grille"></div><span>WARM / STEREO</span></div>
+        </div>
+
+        <section class="disc-deck" aria-label="Song transport">
+          <div class="section-heading"><p class="engraving">Single-disc transport <span aria-hidden="true">/</span> MP3</p><button id="eject-button" class="physical-button eject-button" type="button" disabled><span class="eject-symbol" aria-hidden="true"></span>Eject</button></div>
+          <article id="song-slot" class="song-slot" draggable="true" tabindex="0" aria-label="Song slot. Drag a loaded song outside the radio to eject it.">
+            <div class="slot-mouth" aria-hidden="true"><span class="disc-edge"></span></div>
+            <div class="slot-readout">
+              <div class="empty-state"><h3>No song loaded</h3><p>Drop one MP3 here, choose a file, or select a prepared song.</p></div>
+              <div class="occupied-state">
+                <h3 id="now-playing">No song loaded</h3>
+                <p class="transport-time"><strong id="player-state">Idle</strong><span aria-hidden="true"> / </span><span id="position">0:00</span></p>
+                <p id="job-status" role="status"></p>
+                <p class="drag-instruction">Drag this song outside the radio to eject.</p>
+              </div>
+            </div>
+          </article>
+          <div class="upload-controls"><button id="upload-button" class="physical-button" type="button" disabled>Choose an MP3</button><input id="file-input" class="file-input" type="file" accept=".mp3,audio/mpeg" tabindex="-1" aria-label="Choose one MP3" disabled><p id="slot-help" class="muted" role="status">Waiting for a connection.</p></div>
+        </section>
+
+        <section class="mixer" aria-labelledby="mixer-heading">
+          <div class="mixer-heading"><h2 id="mixer-heading">Make it your mix</h2><span class="engraving" aria-hidden="true">Independent gain / dB</span></div>
+          <div class="control-deck">
+            <fieldset id="gain-controls" disabled>
+              <legend class="visually-hidden">Adjust each stem from minus 24 to plus 12 decibels</legend>
+              <div id="drums-row" class="gain-row"><label for="drums-gain">Drums</label><div class="fader-channel"><span class="fader-scale" aria-hidden="true"><span>+12</span><span>0</span><span>−24</span></span><input id="drums-gain" type="range" min="-24" max="12" step="0.5" value="0"></div><output id="drums-value" for="drums-gain">0.0 dB</output></div>
+              <div id="bass-row" class="gain-row"><label for="bass-gain">Bass</label><div class="fader-channel"><span class="fader-scale" aria-hidden="true"><span>+12</span><span>0</span><span>−24</span></span><input id="bass-gain" type="range" min="-24" max="12" step="0.5" value="0"></div><output id="bass-value" for="bass-gain">0.0 dB</output></div>
+              <div id="vocals-row" class="gain-row"><label for="vocals-gain">Vocals</label><div class="fader-channel"><span class="fader-scale" aria-hidden="true"><span>+12</span><span>0</span><span>−24</span></span><input id="vocals-gain" type="range" min="-24" max="12" step="0.5" value="0"></div><output id="vocals-value" for="vocals-gain">0.0 dB</output></div>
+              <div id="other-row" class="gain-row"><label for="other-gain">Other</label><div class="fader-channel"><span class="fader-scale" aria-hidden="true"><span>+12</span><span>0</span><span>−24</span></span><input id="other-gain" type="range" min="-24" max="12" step="0.5" value="0"></div><output id="other-value" for="other-gain">0.0 dB</output></div>
+            </fieldset>
+            <div class="actions-panel"><div class="actions"><button id="save-button" class="physical-button save-button" type="button" disabled>Save this mix</button><button id="retrain-button" class="physical-button" type="button" disabled>Retrain</button></div><p id="save-help" class="muted">Load a song to save a mix. The ESP32 chooses the mood.</p><p id="action-message" role="status"></p></div>
+          </div>
+        </section>
+
+        <section class="system-status" aria-label="System status">
+          <p id="connection-status" class="connection" role="status"><span class="status-dot" aria-hidden="true"></span><span id="connection-text">Connecting…</span></p>
+          <p class="device-indicator"><span class="hardware-lamp" aria-hidden="true"></span><span>ESP32 <strong id="device-status">Offline</strong><span id="device-rssi">—</span></span></p>
+          <p class="model-indicator"><span>Model</span><strong id="model-summary">No status received</strong></p>
+        </section>
+      </div>
     </main>
 
     <aside id="library" class="library" aria-labelledby="library-heading">
-      <h2 id="library-heading">Prepared songs</h2>
-      <p class="muted">Select one when the radio is empty.</p>
-      <p id="library-empty">Waiting for the library…</p>
-      <ul id="library-list" class="library-list"></ul>
-      <template id="library-row"><li><button class="library-song" type="button"><span class="library-title"></span><span class="library-id muted"></span></button></li></template>
+      <p class="eyebrow">On the shelf</p><h2 id="library-heading">Prepared songs</h2><p class="collection-note">A small collection.<br> Drag a tape to the radio, or select it.</p>
+      <p id="library-empty">Waiting for the library…</p><ul id="library-list" class="library-list"></ul>
+      <template id="library-row"><li><button class="library-song" type="button"><span class="cassette-label"><span class="library-title"></span><span class="cassette-label-bottom"><span class="library-id muted"></span><span class="cassette-side" aria-hidden="true">SIDE A</span></span></span><span class="cassette-mechanism" aria-hidden="true"><span class="cassette-reel"></span><span class="cassette-tape"></span><span class="cassette-reel"></span></span><span class="cassette-bottom" aria-hidden="true">STEREO<span>FOUR TRACKS</span></span></button></li></template>
+      <p class="shelf-note">One song at a time.<br> Room to listen.</p>
     </aside>
   </div>
 
-  <footer><p>Audio stays in the Python player. <a href="?demo=1">Try the broker-free demo</a> · <a href="?">Live mode</a></p></footer>
+  <footer><p>Audio stays in the Python player. <a href="?demo=1">Try the broker-free demo</a> · <a href="?">Live mode</a></p><span class="footer-note" aria-hidden="true">Built for a closer listen.</span></footer>
   <noscript>This mixer needs JavaScript enabled.</noscript>
 </body>
 </html>

@@ -105,3 +105,10 @@
 | 2026-12-04 | web/README.md | Documented the required separately running idle player, explained broker connection versus player availability, and recorded actual local MQTT stop confirmations after starting the missing process. | Pending your review. |
 | 2026-12-04 | PROJECT_DOCUMENTATION.md | Recorded the runtime eject diagnosis, player startup/lifecycle, and two fresh live idle-stop status messages (27.2 ms and 24.6 ms), without changing source, firmware, models, or project data. | Pending your review. |
 | 2026-12-04 | AI_USAGE.md | Recorded the three documentation files assisted during live eject diagnosis and recovery. | Pending your review. |
+| 2026-12-04 | AGENTS.md | Aligned the DIRECT hardware definition with the requested configurable GPIO4/16/46/13 pin map and startup diagnostics. | Pending your review. |
+| 2026-12-04 | esp32/mixer_node/main/Kconfig.projbuild | Updated DIRECT GPIO defaults and beginner wiring/help text, including the GPIO46 strapping note; retained CYCLE as default. | Pending your review. |
+| 2026-12-04 | esp32/mixer_node/main/mixer_node.c | Added per-button startup input-level logs, conditional LOW warnings, and a GPIO46 strapping notice after pull-up setup; preserved ISR, debounce, and MQTT behavior. | Pending your review. |
+| 2026-12-04 | tests/test_esp32_config.py | Updated expected DIRECT pins and added menu placement/startup diagnostic regression checks; all 17 static tests passed, no build or flash. | Pending your review. |
+| 2026-12-04 | esp32/mixer_node/README.md | Updated wiring/menu instructions, saved-config guidance, rebuild commands, startup log examples, and GPIO46 reset-time limitations. | Pending your review. |
+| 2026-12-04 | PROJECT_DOCUMENTATION.md | Updated the firmware walkthrough, pin map, input diagnostics, file roles, and static-check coverage. | Pending your review. |
+| 2026-12-04 | AI_USAGE.md | Recorded the seven AI-assisted files in this firmware pin and startup-log update. | Pending your review. |

@@ -38,7 +38,7 @@ def test_layout_choice_defaults_to_cycle(kconfig):
 
 
 @pytest.mark.parametrize("symbol,pin", [
-    ("CYCLE", 0), ("CASUAL", 4), ("WORKOUT", 5), ("FOCUS", 6), ("KARAOKE", 7),
+    ("CYCLE", 0), ("CASUAL", 4), ("WORKOUT", 16), ("FOCUS", 46), ("KARAOKE", 13),
 ])
 def test_gpio_menu_defaults(kconfig, symbol, pin):
     """Keep the requested BOOT and direct-button pin defaults in Kconfig."""
@@ -47,6 +47,41 @@ def test_gpio_menu_defaults(kconfig, symbol, pin):
     assert int(first_default) == pin
     expected_layout = "CYCLE" if symbol == "CYCLE" else "DIRECT"
     assert f"depends on MIXER_BUTTON_LAYOUT_{expected_layout}" in block.split("\n    config", 1)[0]
+
+
+def test_direct_gpio_options_are_under_mixer_menu(kconfig):
+    """Keep all four editable DIRECT pins together in the Mixer node menu."""
+    menu = kconfig.split('menu "Mixer node"', 1)[1].split("endmenu", 1)[0]
+    for mode in ("CASUAL", "WORKOUT", "FOCUS", "KARAOKE"):
+        block = menu.split(f"config MIXER_BUTTON_{mode}_GPIO", 1)[1].split("    config", 1)[0]
+        assert 'int "' in block
+        assert "depends on MIXER_BUTTON_LAYOUT_DIRECT" in block
+        assert "internal pull-up" in block
+    assert "GPIO46 is a strapping pin" in menu
+
+
+def test_startup_reports_every_button_after_input_setup(firmware):
+    """Sample every active input after pull-up setup and before attaching handlers."""
+    init = firmware.split("static void buttons_init(void)", 1)[1].split("static void status_task", 1)[0]
+    diagnostic = init.split("vTaskDelay(pdMS_TO_TICKS(20));", 1)[1].split("gpio_install_isr_service", 1)[0]
+    assert "for (size_t index = 0; index < BUTTON_COUNT; index++)" in diagnostic
+    assert "int level = gpio_get_level(s_buttons[index].gpio);" in diagnostic
+    assert '"Button startup: pin=%d mode=%s level=%d (%s)"' in diagnostic
+    assert "pin, s_buttons[index].mode, level" in diagnostic
+    assert init.index("gpio_config(&config)") < init.index("vTaskDelay")
+    assert init.index("Button startup:") < init.index("gpio_isr_handler_add")
+
+
+def test_low_startup_level_warns_without_selecting_a_mode(firmware):
+    """Warn about a possible wiring fault without treating startup as a press."""
+    init = firmware.split("static void buttons_init(void)", 1)[1].split("static void status_task", 1)[0]
+    low_branch = re.search(r"if \(level == 0\)\s*\{(.*?)\n        \}", init, re.S).group(1)
+    assert "ESP_LOGW" in low_branch
+    assert "if no button is pressed, check wiring and pull-up" in low_branch
+    assert "if (pin == GPIO_NUM_46)" in init
+    assert "reset level was sampled before input setup" in init
+    assert "publish_message(" not in init
+    assert "xQueueSend" not in init
 
 
 def test_one_active_table_per_layout(firmware):
