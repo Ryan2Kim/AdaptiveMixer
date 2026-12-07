@@ -111,4 +111,5 @@
 | 2026-12-04 | tests/test_esp32_config.py | Updated expected DIRECT pins and added menu placement/startup diagnostic regression checks; all 17 static tests passed, no build or flash.  
 | 2026-12-04 | esp32/mixer_node/README.md | Updated wiring/menu instructions, saved-config guidance, rebuild commands, startup log examples, and GPIO46 reset-time limitations.  
 | 2026-12-04 | PROJECT_DOCUMENTATION.md | Updated the firmware walkthrough, pin map, input diagnostics, file roles, and static-check coverage.  
-| 2026-12-04 | AI_USAGE.md | Recorded the seven AI-assisted files in this firmware pin and startup-log update.  
+| 2026-12-04 | AI_USAGE.md | Recorded the seven AI-assisted files in this firmware pin and startup-log update.
+AI is also used including when making the app, while there may be some additional uses such as providing ideas
