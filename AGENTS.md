@@ -71,7 +71,7 @@ WebSockets, no Flask) shows and controls everything.
   "Button layout" with CYCLE (one button, default) and DIRECT (four buttons). Moving
   from stage 1 to stage 2 must be a menuconfig change plus wiring, never a rewrite.
 
-  # Feature definitions (computed from the four stem WAVs; mono = mean of left and right)
+  # Feature definitions (compu`ted from the four stem WAVs; mono = mean of left and right)
 - drums_share, bass_share, vocal_share: each stem's mean-square energy divided by the
   sum of the four stems' mean-square energies (0 to 1).
 - bass_low_share: fraction of the bass stem's power spectrum (scipy.signal.welch,
